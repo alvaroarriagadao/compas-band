@@ -45,7 +45,7 @@ const snap: FinanceSnapshot = {
   treasury: { settings: { project_id: 'p', monthly_fee: 5000, start_month: '2026-10-01', opening_balance: 30158, opening_note: null }, checks: [
     { id: 'c1', member_id: 'alv', month: '2026-10-01', amount: 5000, historical: false, checked_by_name: 'Alvaro', checked_at: '' },
     { id: 'c2', member_id: 'seb', month: '2026-10-01', amount: 5000, historical: false, checked_by_name: 'Alvaro', checked_at: '' },
-  ], expenses: [{ id: 'x1', expense_date: '2026-10-16', description: 'Ensayo', amount: 16000, paid_to: 'Sound Pro', created_by_name: null, created_at: '' }] },
+  ], expenses: [{ id: 'x1', kind: 'expense', expense_date: '2026-10-16', description: 'Ensayo', amount: 16000, paid_to: 'Sound Pro', created_by_name: null, created_at: '' }] },
   log: [],
 }
 const seb = memberSummary(snap, 'seb')
@@ -60,6 +60,11 @@ assert.equal(alv.iOwe, 5000); assert.equal(alv.owedToMe, 52500 - 5834)
 const t = treasurySummary(snap, '2026-11-15')
 assert.deepEqual(t.months, ['2026-10', '2026-11'])
 assert.equal(t.balance, 30158 + 10000 - 16000)
+// un ingreso extra (tocata) suma al saldo y no cuenta como gasto
+const withIncome: FinanceSnapshot = { ...snap, treasury: { ...snap.treasury, expenses: [...snap.treasury.expenses, { id: 'i1', kind: 'income', expense_date: '2026-10-20', description: 'Tocata Bar Óxido', amount: 25000, paid_to: null, created_by_name: null, created_at: '' }] } }
+const ti = treasurySummary(withIncome, '2026-11-15')
+assert.equal(ti.incomeTotal, 25000); assert.equal(ti.expensesTotal, 16000)
+assert.equal(ti.balance, 30158 + 10000 + 25000 - 16000)
 assert.deepEqual(t.perMember.map(p => [p.member.name, p.pending.length, p.pendingAmount]), [['Alvaro', 1, 5000], ['Sebastian', 1, 5000], ['Nacho', 2, 10000], ['Tutu', 2, 10000]])
 
 // ---------- Caja real de Los Killtros Blues: Excel 2026 importado como histórico ----------

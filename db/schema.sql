@@ -242,3 +242,6 @@ create index if not exists treasury_fee_checks_member_month_idx on treasury_fee_
 
 -- v3 gastos: el pagador puede no compartir el gasto (le devuelven el total)
 alter table shared_expenses add column if not exists payer_shares boolean not null default true;
+
+-- Movimientos de caja: gastos (restan) e ingresos (suman)
+alter table treasury_expenses add column if not exists kind text not null default 'expense' check (kind in ('expense','income'));

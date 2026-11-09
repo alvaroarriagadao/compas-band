@@ -14,7 +14,7 @@ export interface ExpenseShare {
 }
 export interface TreasurySettings { project_id: string; monthly_fee: number; start_month: string; opening_balance: number; opening_note: string | null }
 export interface FeeCheck { id: string; member_id: string; month: string; amount: number; historical: boolean; checked_by_name: string | null; checked_at: string }
-export interface TreasuryExpense { id: string; expense_date: string; description: string; amount: number; paid_to: string | null; created_by_name: string | null; created_at: string }
+export interface TreasuryExpense { id: string; kind: 'expense' | 'income'; expense_date: string; description: string; amount: number; paid_to: string | null; created_by_name: string | null; created_at: string }
 export interface LogEntry { id: string; module: 'gastos' | 'caja'; action: string; detail: string; user_name: string | null; created_at: string }
 export interface Candidate { user_id: string; name: string }
 
@@ -171,6 +171,7 @@ export interface TreasurySummary {
   feesCollected: number       // cuotas que entraron a la caja desde el saldo inicial
   historicalFees: number      // cuotas ya incluidas en el saldo inicial (Excel)
   expensesTotal: number
+  incomeTotal: number         // ingresos extra (tocatas, aportes, ventas)
   balance: number
   receivable: number          // total adeudado en cuotas
   perMember: { member: FinMember; paidAmount: number; pending: string[]; pendingAmount: number; level: DebtLevel }[]
@@ -225,8 +226,10 @@ export function treasurySummary(snap: FinanceSnapshot, today = todayStr()): Trea
   const checks = snap.treasury.checks
   const feesCollected = checks.filter(c => !c.historical).reduce((a, c) => a + c.amount, 0)
   const historicalFees = checks.filter(c => c.historical).reduce((a, c) => a + c.amount, 0)
-  const expensesTotal = snap.treasury.expenses.reduce((a, e) => a + e.amount, 0)
-  const balance = s.opening_balance + feesCollected - expensesTotal
+  const moves = snap.treasury.expenses
+  const incomeTotal = moves.filter(e => e.kind === 'income').reduce((a, e) => a + e.amount, 0)
+  const expensesTotal = moves.filter(e => e.kind !== 'income').reduce((a, e) => a + e.amount, 0)
+  const balance = s.opening_balance + feesCollected + incomeTotal - expensesTotal
   const perMember = snap.members.filter(m => m.active).map(member => {
     const statuses = months.map(k => monthStatus(snap, member.id, k, today))
     const pendingStatuses = statuses.filter(st => st.remaining > 0)
@@ -239,5 +242,5 @@ export function treasurySummary(snap: FinanceSnapshot, today = todayStr()): Trea
     }
   })
   const receivable = perMember.reduce((a, p) => a + p.pendingAmount, 0)
-  return { months, feesCollected, historicalFees, expensesTotal, balance, receivable, perMember }
+  return { months, feesCollected, historicalFees, expensesTotal, incomeTotal, balance, receivable, perMember }
 }

@@ -39,7 +39,7 @@ async function loadSnapshot(projectId: string): Promise<FinanceSnapshot> {
     q('select s.id, s.expense_id, s.member_id, s.installment_no, s.due_date::text, s.amount, s.paid_at, s.paid_marked_by from shared_expense_shares s join shared_expenses e on e.id = s.expense_id where e.project_id = $1', [projectId]),
     q('select project_id, monthly_fee, start_month::text, opening_balance, opening_note from treasury_settings where project_id = $1', [projectId]),
     q('select id, member_id, month::text, amount, historical, checked_by_name, checked_at from treasury_fee_checks where project_id = $1 order by checked_at', [projectId]),
-    q('select id, expense_date::text, description, amount, paid_to, created_by_name, created_at from treasury_expenses where project_id = $1 order by expense_date desc, created_at desc', [projectId]),
+    q('select id, kind, expense_date::text, description, amount, paid_to, created_by_name, created_at from treasury_expenses where project_id = $1 order by expense_date desc, created_at desc', [projectId]),
     q('select id, module, action, detail, user_name, created_at from finance_log where project_id = $1 order by created_at desc limit 200', [projectId]),
   ])
   const now = new Date()
@@ -281,14 +281,16 @@ export async function POST(request: Request) {
         const description = str(body.description, 'Descripción', 120)
         const date = isDate(body.expense_date) ? body.expense_date : new Date().toISOString().slice(0, 10)
         const paidTo = body.paid_to ? String(body.paid_to).trim().slice(0, 60) : null
-        await q('insert into treasury_expenses (project_id, expense_date, description, amount, paid_to, created_by, created_by_name) values ($1,$2,$3,$4,$5,$6,$7)', [projectId, date, description, amount, paidTo, actor.id, actor.name])
-        await log(projectId, 'caja', 'expense.add', `Registró gasto de caja "${description}" por ${fmt(amount)}${paidTo ? ` a ${paidTo}` : ''}`, actor)
+        const kind = body.kind === 'income' ? 'income' : 'expense'
+        await q('insert into treasury_expenses (project_id, kind, expense_date, description, amount, paid_to, created_by, created_by_name) values ($1,$2,$3,$4,$5,$6,$7,$8)', [projectId, kind, date, description, amount, paidTo, actor.id, actor.name])
+        if (kind === 'income') await log(projectId, 'caja', 'income.add', `Registró ingreso a la caja "${description}" por ${fmt(amount)}${paidTo ? ` de ${paidTo}` : ''}`, actor)
+        else await log(projectId, 'caja', 'expense.add', `Registró gasto de caja "${description}" por ${fmt(amount)}${paidTo ? ` a ${paidTo}` : ''}`, actor)
         break
       }
       case 'treasury.expense.delete': {
         if (!isUuid(body.id)) throw bad('Gasto inválido')
-        const [e] = await q('delete from treasury_expenses where id = $1 and project_id = $2 returning description, amount', [body.id, projectId])
-        if (e) await log(projectId, 'caja', 'expense.delete', `Eliminó gasto de caja "${e.description}" de ${fmt(e.amount as number)}`, actor)
+        const [e] = await q('delete from treasury_expenses where id = $1 and project_id = $2 returning kind, description, amount', [body.id, projectId])
+        if (e) await log(projectId, 'caja', e.kind === 'income' ? 'income.delete' : 'expense.delete', `Eliminó ${e.kind === 'income' ? 'ingreso' : 'gasto'} de caja "${e.description}" de ${fmt(e.amount as number)}`, actor)
         break
       }
       default:

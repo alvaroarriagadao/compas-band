@@ -1,7 +1,7 @@
 'use client'
 
 import { useMemo, useState } from 'react'
-import { ChevronLeft, ChevronRight, Check, Plus, Trash2, Settings2, X } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Check, Plus, Minus, Trash2, Settings2, X } from 'lucide-react'
 import { Card, Btn, Input, SectionTitle, Empty, Avatar } from './ui'
 import { type FinanceSnapshot, type MonthState, type DebtLevel, fmtCLP, dateLabel, monthLabel, monthKey, todayStr, treasurySummary, monthStatus, yearSummary, DEBT_HIGH_MONTHS } from '@/lib/finance'
 import type { Act } from './GastosModule'
@@ -16,7 +16,7 @@ export function CajaModule({ snap, canEdit, act }: Props) {
   const minYear = Math.min(Number(s.start_month.slice(0, 4)), currentYear)
   const [year, setYear] = useState(currentYear)
   const [selected, setSelected] = useState<{ memberId: string; key: string } | null>(null)
-  const [showExpense, setShowExpense] = useState(false)
+  const [moveKind, setMoveKind] = useState<'income' | 'expense' | null>(null)
   const [showSettings, setShowSettings] = useState(false)
   const active = snap.members.filter(m => m.active)
 
@@ -38,6 +38,7 @@ export function CajaModule({ snap, canEdit, act }: Props) {
         <div className="flex flex-wrap gap-x-3 gap-y-0.5 mt-2 text-[11px] tabular-nums" style={{ color: 'var(--text-muted)' }}>
           <span>Inicial <b style={{ color: 'var(--text-secondary)' }}>{fmtCLP(s.opening_balance)}</b></span>
           <span>Cuotas <b style={{ color: 'var(--green)' }}>+{fmtCLP(summary.feesCollected)}</b></span>
+          {summary.incomeTotal > 0 && <span>Ingresos <b style={{ color: 'var(--green)' }}>+{fmtCLP(summary.incomeTotal)}</b></span>}
           <span>Gastos <b style={{ color: 'var(--red)' }}>−{fmtCLP(summary.expensesTotal)}</b></span>
         </div>
         {s.opening_note && <p className="text-[10px] mt-1.5 leading-relaxed" style={{ color: 'var(--text-muted)' }}>{s.opening_note}</p>}
@@ -71,32 +72,46 @@ export function CajaModule({ snap, canEdit, act }: Props) {
         <FeeSheet snap={snap} memberId={selected.memberId} monthKeyStr={selected.key} canEdit={canEdit} act={act} onClose={() => setSelected(null)} />
       )}
 
-      {/* Gastos de caja */}
-      <SectionTitle right={canEdit && !showExpense && <Btn small onClick={() => setShowExpense(true)}><Plus size={12} /> Gasto</Btn>}>
-        Gastos de la caja
+      {/* Movimientos de caja: ingresos y gastos */}
+      <SectionTitle right={canEdit && !moveKind && (
+        <div className="flex gap-1.5">
+          <Btn small variant="ghost" onClick={() => setMoveKind('income')}><Plus size={12} /> Ingreso</Btn>
+          <Btn small onClick={() => setMoveKind('expense')}><Minus size={12} /> Gasto</Btn>
+        </div>
+      )}>
+        Movimientos de la caja
       </SectionTitle>
-      {showExpense && <TreasuryExpenseForm act={act} onClose={() => setShowExpense(false)} />}
+      {moveKind && <TreasuryMoveForm key={moveKind} kind={moveKind} act={act} onClose={() => setMoveKind(null)} />}
       {snap.treasury.expenses.length === 0 ? (
-        <Empty emoji="🧾" text="Sin gastos registrados en la caja." />
+        <Empty emoji="🧾" text="Sin movimientos. Registra un ingreso (tocata, aporte) o un gasto de la caja." />
       ) : (
         <Card style={{ padding: 0 }}>
-          {snap.treasury.expenses.map(e => (
-            <div key={e.id} className="flex items-center gap-3 px-4 py-3" style={{ borderBottom: '1px solid var(--border)' }}>
-              <div className="flex-1 min-w-0">
-                <p className="text-sm font-semibold truncate" style={{ color: 'var(--text-primary)' }}>{e.description}</p>
-                <p className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
-                  {dateLabel(e.expense_date)}{e.paid_to && ` · a ${e.paid_to}`}{e.created_by_name && ` · por ${e.created_by_name}`}
-                </p>
+          {snap.treasury.expenses.map(e => {
+            const income = e.kind === 'income'
+            return (
+              <div key={e.id} className="flex items-center gap-3 px-4 py-3" style={{ borderBottom: '1px solid var(--border)' }}>
+                <span className="w-7 h-7 rounded-lg flex items-center justify-center shrink-0"
+                  style={{ background: income ? 'rgba(16,185,129,0.12)' : 'rgba(239,68,68,0.1)', color: income ? 'var(--green)' : 'var(--red)' }}
+                  aria-label={income ? 'Ingreso' : 'Gasto'}>
+                  {income ? <Plus size={13} /> : <Minus size={13} />}
+                </span>
+                <div className="flex-1 min-w-0">
+                  <p className="text-sm font-semibold truncate" style={{ color: 'var(--text-primary)' }}>{e.description}</p>
+                  <p className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                    {dateLabel(e.expense_date)}{e.paid_to && ` · ${income ? 'de' : 'a'} ${e.paid_to}`}{e.created_by_name && ` · por ${e.created_by_name}`}
+                  </p>
+                </div>
+                <span className="text-sm font-black tabular-nums" style={{ color: income ? 'var(--green)' : 'var(--red)' }}>{income ? '+' : '−'}{fmtCLP(e.amount)}</span>
+                {canEdit && (
+                  <button onClick={() => { if (window.confirm(`¿Eliminar "${e.description}"?`)) act('treasury.expense.delete', { id: e.id }) }}
+                    aria-label={`Eliminar ${e.description}`}
+                    className="w-8 h-8 rounded-lg flex items-center justify-center" style={{ background: 'rgba(239,68,68,0.1)', color: 'var(--red)' }}>
+                    <Trash2 size={13} />
+                  </button>
+                )}
               </div>
-              <span className="text-sm font-black tabular-nums" style={{ color: 'var(--red)' }}>-{fmtCLP(e.amount)}</span>
-              {canEdit && (
-                <button onClick={() => { if (window.confirm(`¿Eliminar "${e.description}"?`)) act('treasury.expense.delete', { id: e.id }) }}
-                  className="w-8 h-8 rounded-lg flex items-center justify-center" style={{ background: 'rgba(239,68,68,0.1)', color: 'var(--red)' }}>
-                  <Trash2 size={13} />
-                </button>
-              )}
-            </div>
-          ))}
+            )
+          })}
         </Card>
       )}
 
@@ -312,7 +327,8 @@ function FeeSheet({ snap, memberId, monthKeyStr, canEdit, act, onClose }: {
   )
 }
 
-function TreasuryExpenseForm({ act, onClose }: { act: Act; onClose: () => void }) {
+function TreasuryMoveForm({ kind, act, onClose }: { kind: 'income' | 'expense'; act: Act; onClose: () => void }) {
+  const income = kind === 'income'
   const [date, setDate] = useState(todayStr())
   const [description, setDescription] = useState('')
   const [amountText, setAmountText] = useState('')
@@ -322,29 +338,29 @@ function TreasuryExpenseForm({ act, onClose }: { act: Act; onClose: () => void }
   const amount = Math.round(Number(amountText.replace(/\D/g, '')) || 0)
   async function submit() {
     setError('')
-    if (!description.trim()) return setError('Escribe de qué es el gasto')
+    if (!description.trim()) return setError(income ? 'Escribe de dónde viene el ingreso' : 'Escribe de qué es el gasto')
     if (amount <= 0) return setError('Ingresa el monto')
     setSaving(true)
-    const ok = await act('treasury.expense.add', { expense_date: date, description: description.trim(), amount, paid_to: paidTo.trim() || null })
+    const ok = await act('treasury.expense.add', { kind, expense_date: date, description: description.trim(), amount, paid_to: paidTo.trim() || null })
     setSaving(false)
     if (ok) onClose()
   }
   return (
     <Card className="mb-3 fade-in" style={{ borderColor: 'var(--border-bright)' }}>
       <div className="flex items-center justify-between mb-3">
-        <p className="text-sm font-bold" style={{ color: 'var(--text-primary)' }}>Nuevo gasto de caja</p>
+        <p className="text-sm font-bold" style={{ color: income ? 'var(--green)' : 'var(--text-primary)' }}>{income ? 'Nuevo ingreso a la caja' : 'Nuevo gasto de caja'}</p>
         <button onClick={onClose} style={{ color: 'var(--text-muted)' }}><X size={16} /></button>
       </div>
       <div className="space-y-3">
-        <Input label="¿De qué es?" placeholder="Ej: Ensayo Sound Pro" value={description} onChange={e => setDescription(e.target.value)} autoFocus />
+        <Input label={income ? '¿De dónde viene?' : '¿De qué es?'} placeholder={income ? 'Ej: Tocata Bar Óxido, venta de poleras' : 'Ej: Ensayo Sound Pro'} value={description} onChange={e => setDescription(e.target.value)} autoFocus />
         <div className="grid grid-cols-2 gap-2">
           <Input label="Monto (CLP)" inputMode="numeric" placeholder="16000" value={amount ? amount.toLocaleString('es-CL') : ''} onChange={e => setAmountText(e.target.value)} />
           <Input label="Fecha" type="date" value={date} onChange={e => setDate(e.target.value)} />
         </div>
-        <Input label="¿A quién se pagó? (opcional)" placeholder="Ej: Alvaro, Sound Pro" value={paidTo} onChange={e => setPaidTo(e.target.value)} />
+        <Input label={income ? '¿Quién lo entregó? (opcional)' : '¿A quién se pagó? (opcional)'} placeholder={income ? 'Ej: Bar Óxido, Nacho' : 'Ej: Alvaro, Sound Pro'} value={paidTo} onChange={e => setPaidTo(e.target.value)} />
         {error && <p className="text-xs" style={{ color: 'var(--red)' }}>{error}</p>}
         <div className="flex gap-2">
-          <Btn onClick={submit} disabled={saving} className="flex-1">{saving ? 'Guardando…' : 'Guardar'}</Btn>
+          <Btn onClick={submit} disabled={saving} className="flex-1">{saving ? 'Guardando…' : income ? 'Guardar ingreso' : 'Guardar gasto'}</Btn>
           <Btn variant="ghost" onClick={onClose}>Cancelar</Btn>
         </div>
       </div>

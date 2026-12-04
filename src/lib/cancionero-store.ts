@@ -298,7 +298,8 @@ export async function listVersions(url: string): Promise<SongVersion[]> {
 }
 
 // ---------- preferencias de lectura por canción (solo en este teléfono) ----------
-export interface ReadingPrefs { transpose?: number; fontSize?: number }
+/** `duration`: segundos que tarda el desplazamiento automático en recorrer la canción. */
+export interface ReadingPrefs { transpose?: number; fontSize?: number; duration?: number }
 const PREFS_KEY = 'compas-cancionero-prefs'
 function allPrefs(): Record<string, ReadingPrefs> {
   try { return JSON.parse(localStorage.getItem(PREFS_KEY) || '{}') || {} } catch { return {} }
@@ -310,6 +311,7 @@ export function writePrefs(id: string, prefs: ReadingPrefs) {
     const next = { ...all[id], ...prefs }
     if (!next.transpose) delete next.transpose
     if (!next.fontSize) delete next.fontSize
+    if (!next.duration) delete next.duration
     if (Object.keys(next).length) all[id] = next; else delete all[id]
     localStorage.setItem(PREFS_KEY, JSON.stringify(all))
   } catch { /* almacenamiento bloqueado: se pierde la preferencia, nada más */ }

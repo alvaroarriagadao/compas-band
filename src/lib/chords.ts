@@ -235,10 +235,17 @@ export interface SheetLine {
   aligned: boolean
 }
 
-export function buildSheet(body: string, semitones = 0): { lines: SheetLine[]; fitLength: number } {
+/**
+ * `fitLength`: largo de línea que la hoja debe poder mostrar sin partir. Son todas las líneas de acordes
+ * y casi toda la letra que va debajo; el 10 % más largo de la letra puede doblarse al final (después del
+ * último acorde, así que no se desalinea) en vez de achicar toda la canción por un par de versos.
+ * `chordLength`: la línea de acordes más larga; mientras esa quepa, doblar la letra no desalinea nada.
+ */
+export function buildSheet(body: string, semitones = 0): { lines: SheetLine[]; fitLength: number; chordLength: number } {
   const raw = body.replace(/\r\n?/g, '\n').split('\n')
   const lines: SheetLine[] = []
-  let fitLength = 0
+  const lyricLengths: number[] = []
+  let chordLength = 0
   let prevChords = false
   for (const original of raw) {
     const segs = parseChordLine(original)
@@ -248,18 +255,52 @@ export function buildSheet(body: string, semitones = 0): { lines: SheetLine[]; f
       // Con anotaciones ("(4 veces) PAUSA") suele ser una línea instrumental larga: puede partirse y no achica la hoja.
       const aligned = !segs.some(x => x.t === 'note')
       lines.push({ kind: 'chords', text, segs: moved, aligned })
-      if (aligned) fitLength = Math.max(fitLength, text.trimEnd().length, original.trimEnd().length)
+      if (aligned) chordLength = Math.max(chordLength, text.trimEnd().length, original.trimEnd().length)
       prevChords = aligned
       continue
     }
     const kind: LineKind = !original.trim() ? 'empty' : isSectionLabel(original) ? 'label' : isTabLine(original) ? 'tab' : 'lyrics'
     // Un enlace bajo una línea de acordes no es letra: puede partirse y no achica la hoja.
     const aligned = kind === 'lyrics' && prevChords && !/https?:\/\/|www\./i.test(original)
-    if (aligned) fitLength = Math.max(fitLength, original.trimEnd().length)
+    if (aligned) lyricLengths.push(original.trimEnd().length)
     lines.push({ kind, text: original, aligned })
     prevChords = false
   }
-  return { lines, fitLength }
+  lyricLengths.sort((a, b) => a - b)
+  const typical = lyricLengths.length ? lyricLengths[Math.ceil(lyricLengths.length * 0.9) - 1] : 0
+  return { lines, fitLength: Math.max(chordLength, typical), chordLength }
+}
+
+export interface SheetBlock {
+  lines: SheetLine[]
+  /** Venía separado del bloque anterior por uno o más renglones en blanco. */
+  spaced: boolean
+}
+
+/**
+ * Agrupa la hoja en bloques que no deben quedar partidos entre dos columnas
+ * (etiqueta + acordes + su letra) y junta los renglones en blanco seguidos en una sola separación.
+ */
+export function groupSheet(lines: SheetLine[]): SheetBlock[] {
+  const blocks: SheetBlock[] = []
+  let spaced = false
+  let i = 0
+  while (i < lines.length) {
+    const line = lines[i++]
+    if (line.kind === 'empty') { spaced = blocks.length > 0; continue }
+    const group = [line]
+    if (line.kind === 'label' && lines[i]?.kind === 'chords') group.push(lines[i++])
+    if (group[group.length - 1].kind === 'chords' && lines[i]?.kind === 'lyrics' && lines[i].aligned) group.push(lines[i++])
+    blocks.push({ lines: group, spaced })
+    spaced = false
+  }
+  return blocks
+}
+
+/** Cuántas columnas de `lineWidth` px caben en `width` px dejando `gap` px entre ellas (entre 1 y 6). */
+export function columnsThatFit(width: number, gap: number, lineWidth: number) {
+  if (!(lineWidth > 0) || !(width > 0)) return 1
+  return Math.max(1, Math.min(6, Math.floor((width + gap) / (lineWidth + gap))))
 }
 
 /** Limpia un texto pegado o importado: saltos de línea, tabulaciones y espacios finales. */

@@ -1,7 +1,7 @@
 // Pruebas del detector de acordes y del transporte del cancionero.
 // Ejecutar: npx tsx scripts/test-chords.mts
 import assert from 'node:assert/strict'
-import { isChord, isChordLine, isSectionLabel, classifyLine, parseChordLine, transposeToken, transposeLine, buildSheet, normalizeBody } from '../src/lib/chords'
+import { isChord, isChordLine, isSectionLabel, classifyLine, parseChordLine, transposeToken, transposeLine, buildSheet, normalizeBody, groupSheet, columnsThatFit } from '../src/lib/chords'
 
 // ---- acordes sueltos ----
 for (const ok of ['LAm', 'SOL7', 'SIb', 'FA#m7', 'DO/SOL', '(RE7)', 'C', 'F#m', 'Bb', 'Am7/G',
@@ -204,5 +204,30 @@ assert.equal(transposeLine('C#m       F# A       C#m  (4 veces) PAUSA', 1), 'Dm 
   assert.equal(sheet.lines[1].aligned, false)
   assert.equal(sheet.fitLength, 11)
 }
+
+// ---- largo de ajuste: un verso muy largo no achica toda la hoja, las líneas de acordes siempre cuentan ----
+{
+  const verse = (n: number) => 'Am   F\n' + 'x'.repeat(n)
+  const body = [...Array.from({ length: 19 }, () => verse(30)), verse(44)].join('\n')
+  assert.equal(buildSheet(body, 0).fitLength, 30)
+  assert.equal(buildSheet(body + '\n' + 'C' + ' '.repeat(40) + 'G\nfin', 0).fitLength, 42)
+  assert.equal(buildSheet(verse(44), 0).fitLength, 44)
+  assert.equal(buildSheet('solo letra\nsin acordes', 0).fitLength, 0)
+}
+
+// ---- bloques y columnas ----
+{
+  const { lines } = buildSheet('\n\nCoro:\nAm   F\nletra uno\n\n\n\nC   G\nletra dos\nsuelta\nAm (solo)  F  G\nIntro\n', 0)
+  const blocks = groupSheet(lines)
+  assert.deepEqual(blocks.map(b => b.lines.map(l => l.kind).join('+')), ['label+chords+lyrics', 'chords+lyrics', 'lyrics', 'chords', 'label'])
+  assert.deepEqual(blocks.map(b => b.spaced), [false, true, false, false, false])
+  assert.equal(blocks.flatMap(b => b.lines).length, lines.filter(l => l.kind !== 'empty').length)
+}
+assert.equal(columnsThatFit(359, 22, 200), 1)
+assert.equal(columnsThatFit(563, 22, 250), 2)
+assert.equal(columnsThatFit(1000, 20, 200), 4)
+assert.equal(columnsThatFit(5000, 20, 100), 6)
+assert.equal(columnsThatFit(100, 20, 300), 1)
+assert.equal(columnsThatFit(300, 20, 0), 1)
 
 console.log('chords.ts: todas las pruebas OK')

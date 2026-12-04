@@ -103,7 +103,7 @@ export function SongReader({ song, online, onBack, onEdit }: { song: CancioneroS
             if (line.kind === 'empty') return <div key={i} className="gap" />
             if (line.kind === 'chords') {
               return (
-                <div key={i} className="chords">
+                <div key={i} className={line.aligned ? 'chords' : 'chords loose'}>
                   {line.segs!.map((seg, j) => seg.t === 'chord' ? <b key={j}>{seg.s}</b> : seg.t === 'space' ? seg.s : <span key={j} className={seg.t}>{seg.s}</span>)}
                 </div>
               )

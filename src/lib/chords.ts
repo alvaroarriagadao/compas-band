@@ -15,6 +15,7 @@ export type Seg =
   | { t: 'chord'; s: string; chord: ParsedChord }
   | { t: 'filler'; s: string }   // |, -, x2, (bis)… dentro de una línea de acordes
   | { t: 'label'; s: string }    // "Intro:" al inicio de una línea de acordes
+  | { t: 'note'; s: string }     // anotación dentro de una línea de acordes: "(4 veces)", "PAUSA"
   | { t: 'space'; s: string }
 
 export type LineKind = 'chords' | 'label' | 'tab' | 'lyrics' | 'empty'
@@ -80,16 +81,49 @@ function chordTokens(text: string): Seg[] | null {
 }
 
 /**
+ * Segunda oportunidad para líneas de acordes con anotaciones: "C#m F# A C#m (4 veces) PAUSA",
+ * "(solo percusión)      (Am F)x 4". Las notas entre paréntesis no cuentan; las palabras sueltas
+ * se toleran solo si casi todo lo demás son acordes.
+ */
+function annotatedChordTokens(text: string): Seg[] | null {
+  const segs: Seg[] = []
+  let chords = 0, words = 0
+  for (const piece of text.split(/(\([^()]{1,40}\))/)) {
+    if (!piece) continue
+    const strict = chordTokens(piece)
+    if (strict) { segs.push(...strict); chords += strict.filter(x => x.t === 'chord').length; continue }
+    if (piece.startsWith('(') && piece.endsWith(')')) { segs.push({ t: 'note', s: piece }); continue }
+    for (const m of piece.matchAll(/\s+|\S+/g)) {
+      const tok = m[0]
+      if (/^\s/.test(tok)) { segs.push({ t: 'space', s: tok }); continue }
+      const one = chordTokens(tok)
+      if (one) { segs.push(...one); chords += one.filter(x => x.t === 'chord').length; continue }
+      const prev = lastSolid(segs)
+      const repeat = FILLER_RE.test(tok) || (/^x$/i.test(tok) && prev.endsWith(')')) || (/^\d{1,2}$/.test(tok) && /x$/i.test(prev))
+      if (!repeat) words++
+      segs.push({ t: repeat ? 'filler' : 'note', s: tok })
+    }
+  }
+  if (words === 0) return chords >= 2 ? segs : null
+  return chords >= 3 && chords / (chords + words) >= 0.75 ? segs : null
+}
+
+/**
  * Una línea es de acordes si todos sus tokens son acordes o rellenos.
  * Se permite una etiqueta inicial: "Intro: LAm FA", "[Coro] DO SOL" o "Intro LAm FA".
  */
 export function parseChordLine(line: string): Seg[] | null {
   if (!line.trim()) return null
-  const plain = chordTokens(line)
+  // Primero la lectura estricta (con o sin etiqueta); las anotaciones son el último recurso.
+  return chordLineWith(line, chordTokens) ?? chordLineWith(line, annotatedChordTokens)
+}
+
+function chordLineWith(line: string, tokens: (text: string) => Seg[] | null): Seg[] | null {
+  const plain = tokens(line)
   if (plain) return plain
 
   const withLabel = (label: string, rest: string): Seg[] | null => {
-    const segs = chordTokens(rest)
+    const segs = tokens(rest)
     return segs ? [{ t: 'label', s: label }, ...segs] : null
   }
   const colon = line.indexOf(':')
@@ -211,13 +245,16 @@ export function buildSheet(body: string, semitones = 0): { lines: SheetLine[]; f
     if (segs) {
       const moved = transposeSegs(segs, semitones)
       const text = moved.map(s => s.s).join('')
-      lines.push({ kind: 'chords', text, segs: moved, aligned: true })
-      fitLength = Math.max(fitLength, text.trimEnd().length, original.trimEnd().length)
-      prevChords = true
+      // Con anotaciones ("(4 veces) PAUSA") suele ser una línea instrumental larga: puede partirse y no achica la hoja.
+      const aligned = !segs.some(x => x.t === 'note')
+      lines.push({ kind: 'chords', text, segs: moved, aligned })
+      if (aligned) fitLength = Math.max(fitLength, text.trimEnd().length, original.trimEnd().length)
+      prevChords = aligned
       continue
     }
     const kind: LineKind = !original.trim() ? 'empty' : isSectionLabel(original) ? 'label' : isTabLine(original) ? 'tab' : 'lyrics'
-    const aligned = kind === 'lyrics' && prevChords
+    // Un enlace bajo una línea de acordes no es letra: puede partirse y no achica la hoja.
+    const aligned = kind === 'lyrics' && prevChords && !/https?:\/\/|www\./i.test(original)
     if (aligned) fitLength = Math.max(fitLength, original.trimEnd().length)
     lines.push({ kind, text: original, aligned })
     prevChords = false

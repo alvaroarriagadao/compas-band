@@ -145,6 +145,7 @@ input[type="range"].volume-slider::-webkit-slider-thumb {
 .cancionero-sheet .chords { color: #ffb224; font-weight: 800; padding-top: 0.3em; line-height: 1.15; }
 .cancionero-sheet .chords b { font-weight: 800; }
 .cancionero-sheet .chords .filler { font-weight: 600; opacity: 0.6; }
+.cancionero-sheet .chords .note { color: #b9b9c4; font-weight: 500; }
 .cancionero-sheet .chords .label, .cancionero-sheet .section { color: #8d8d98; font-weight: 600; }
 .cancionero-sheet .section { padding-top: 0.25em; }
 /* Comentarios y letra sin acordes encima: pueden partirse en vez de achicar toda la hoja. */

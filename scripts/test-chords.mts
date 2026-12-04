@@ -44,6 +44,11 @@ for (const ok of [
   '(Am F) x 4',
   '(Am F)x4',
   '  Am           F           (Am F)x 2',
+  '(solamente percusión)                             (Am F)x 4',
+  'C#m       F# A       C#m  (4 veces) ULTIMA- C#m, F#, A, G#',
+  'C#m       F# A       C#m  (4 veces) PAUSA',
+  'C#m       F# A       C#m  (4 veces)',
+  'Am F (solo de guitarra)',
 ]) {
   assert.ok(isChordLine(ok), `"${ok}" debe ser línea de acordes`)
 }
@@ -68,12 +73,16 @@ for (const no of [
   'DO RE MI canta conmigo',
   'Estribillo',
   '[Verso]',
-  '(solamente percusión)                             (Am F)x 4',
   'A 4 x',
   'Ex A',
   'A las 4',
   'x 4',
   '(inicia solo teclado)',
+  'A (mi me gusta)',
+  'DO RE MI FA canta conmigo',
+  'A E quien le importa',
+  'Am (solo)',
+  'toca Am F C G despacio y luego',
 ]) {
   assert.ok(!isChordLine(no), `"${no}" NO debe ser línea de acordes`)
 }
@@ -188,5 +197,12 @@ assert.equal(normalizeBody('\r\n\r\nDO\tSOL  \r\nhola   \n\n\n'), 'DO      SOL\n
 
 assert.equal(transposeLine('  Am           F           (Am F)x 2', 2), '  Bm           G           (Bm G)x 2')
 assert.equal(transposeLine('4x(Am F)', -2), '4x(Gm D#)')
+
+assert.equal(transposeLine('C#m       F# A       C#m  (4 veces) PAUSA', 1), 'Dm        G  A#      Dm   (4 veces) PAUSA')
+{
+  const sheet = buildSheet('Am   F\nhttps://www.facebook.com/pages/Old-Killers/491550620889158\nAm   F\nletra corta', 0)
+  assert.equal(sheet.lines[1].aligned, false)
+  assert.equal(sheet.fitLength, 11)
+}
 
 console.log('chords.ts: todas las pruebas OK')

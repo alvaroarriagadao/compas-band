@@ -53,3 +53,28 @@ export async function setFavorite(q: Exec, userId: string, id: string, on: boole
     on conflict do nothing returning song_id`, [userId, id])
   return rows.length > 0
 }
+
+// ---------- cancionero público ----------
+
+/** Todas las canciones (la página es pública). Con usuario, marca además sus favoritas. */
+export function listAllSongs(q: Exec, userId: string | null) {
+  return q(`select id, owner_id, title, artist, body, source_url, created_at, updated_at,
+      exists (select 1 from cancionero_favorites f where f.user_id = $1 and f.song_id = cancionero_songs.id) as favorite
+    from cancionero_songs order by lower(title), created_at`, [userId ?? ''])
+}
+
+/** Crear o editar con la contraseña compartida: cualquier canción, gana la edición más nueva. */
+export async function upsertSongShared(q: Exec, ownerId: string, s: SongInput): Promise<boolean> {
+  const rows = await q(`insert into cancionero_songs (id, owner_id, title, artist, body, source_url, updated_at, updated_by)
+    values ($2, $1, $3, $4, $5, $6, least($7::timestamptz, now()), $1)
+    on conflict (id) do update
+      set title = excluded.title, artist = excluded.artist, body = excluded.body, source_url = excluded.source_url,
+          updated_at = excluded.updated_at, updated_by = excluded.updated_by
+      where cancionero_songs.updated_at <= excluded.updated_at
+    returning id`, [ownerId, s.id, s.title, s.artist, s.body, s.source_url, s.updated_at])
+  return rows.length > 0
+}
+
+export async function deleteSongShared(q: Exec, id: string): Promise<boolean> {
+  return (await q('delete from cancionero_songs where id = $1 returning id', [id])).length > 0
+}

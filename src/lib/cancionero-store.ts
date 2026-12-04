@@ -32,13 +32,15 @@ export interface CancioneroState {
   pending: number
   status: SyncStatus
   online: boolean
+  /** Sin sesión ni contraseña: se puede leer, no cambiar. Se mantiene mientras se sincroniza. */
+  readOnly: boolean
 }
 
 export class CancioneroError extends Error {
   constructor(message: string, public code: 'offline' | 'auth' | 'failed') { super(message) }
 }
 
-const INITIAL: CancioneroState = { ready: false, songs: [], pending: 0, status: 'idle', online: true }
+const INITIAL: CancioneroState = { ready: false, songs: [], pending: 0, status: 'idle', online: true, readOnly: false }
 const DB_NAME = 'compas-cancionero'
 const records = new Map<string, CancioneroSong>()
 const listeners = new Set<() => void>()
@@ -128,8 +130,18 @@ export function sync(force = true): Promise<void> {
   return running
 }
 
-async function pull(): Promise<{ me: string; songs: CancioneroSong[] } | 'auth'> {
-  const res = await fetch('/api/cancionero', { cache: 'no-store' })
+// Contraseña compartida del cancionero (para quien no tiene cuenta en Compás). Se guarda en este teléfono.
+const KEY_STORE = 'compas-cancionero-key'
+function sharedKey() { try { return localStorage.getItem(KEY_STORE) || '' } catch { return '' } }
+function withKey(headers: Record<string, string> = {}): Record<string, string> {
+  const key = sharedKey()
+  return key ? { ...headers, 'x-cancionero-key': key } : headers
+}
+/** Sesión sin cuenta: la estrella vive solo en este teléfono. */
+const GUEST = 'publico'
+
+async function pull(): Promise<{ me: string; canEdit: boolean; songs: CancioneroSong[] } | 'auth'> {
+  const res = await fetch('/api/cancionero', { cache: 'no-store', headers: withKey() })
   if (res.status === 401) return 'auth'
   if (!res.ok) throw new Error(`HTTP ${res.status}`)
   return res.json()
@@ -152,11 +164,13 @@ async function run() {
       await idb('readwrite', (_, meta) => { meta.put(server === 'auth' ? '' : server.me, 'owner') })
     }
 
-    const pending = [...records.values()].filter(s => (s.dirty && !s.rejected) || s.deleted)
+    const guest = server.me === GUEST
+    // Solo lectura (sin sesión ni contraseña): no hay nada que subir.
+    const pending = !server.canEdit ? [] : [...records.values()].filter(s => (s.dirty && !s.rejected) || s.deleted)
     for (const rec of pending) {
       const sent = rec.updated_at
       const res = await fetch('/api/cancionero', {
-        method: 'POST', headers: { 'content-type': 'application/json' },
+        method: 'POST', headers: withKey({ 'content-type': 'application/json' }),
         body: JSON.stringify(rec.deleted
           ? { action: 'delete', id: rec.id }
           : { action: 'upsert', song: { id: rec.id, title: rec.title, artist: rec.artist, body: rec.body, source_url: rec.source_url, updated_at: rec.updated_at } }),
@@ -171,11 +185,11 @@ async function run() {
       else if (cur.updated_at === sent) { const clean = { ...cur, dirty: false }; records.set(cur.id, clean); await persist(clean) }
     }
     // Estrellas cambiadas aquí (después de subir las canciones nuevas, para que el servidor ya las conozca).
-    const stars = [...records.values()].filter(s => s.favDirty && !s.deleted && !(s.dirty && s.rejected))
+    const stars = guest ? [] : [...records.values()].filter(s => s.favDirty && !s.deleted && !(s.dirty && s.rejected))
     for (const rec of stars) {
       const sent = !!rec.favorite
       const res = await fetch('/api/cancionero', {
-        method: 'POST', headers: { 'content-type': 'application/json' },
+        method: 'POST', headers: withKey({ 'content-type': 'application/json' }),
         body: JSON.stringify({ action: 'favorite', id: rec.id, on: sent }),
       })
       if (res.status === 401) { emit({ status: 'auth' }); return }
@@ -197,13 +211,13 @@ async function run() {
       records.set(s.id, {
         id: s.id, title: s.title, artist: s.artist || '', body: s.body || '', source_url: s.source_url || null,
         created_at: new Date(s.created_at).toISOString(), updated_at: new Date(s.updated_at).toISOString(),
-        ...(cur?.favDirty ? { favorite: cur.favorite, favDirty: true } : { favorite: !!s.favorite }),
+        ...(guest ? { favorite: !!cur?.favorite } : cur?.favDirty ? { favorite: cur.favorite, favDirty: true } : { favorite: !!s.favorite }),
       })
     }
     for (const cur of [...records.values()]) if (!seen.has(cur.id) && !cur.dirty && !cur.deleted) records.delete(cur.id)
     await idb('readwrite', songs => { songs.clear(); for (const s of records.values()) songs.put(s) })
     lastSync = Date.now()
-    emit({ status: 'idle' })
+    emit({ status: 'idle', readOnly: !server.canEdit })
   } catch {
     emit({ status: navigator.onLine ? 'error' : 'offline', online: navigator.onLine })
   }
@@ -247,7 +261,7 @@ export async function saveSong(draft: SongDraft): Promise<CancioneroSong> {
 export async function toggleFavorite(id: string) {
   const cur = records.get(id)
   if (!cur || cur.deleted) return
-  const next = { ...cur, favorite: !cur.favorite, favDirty: true }
+  const next = { ...cur, favorite: !cur.favorite, favDirty: owner !== GUEST }
   records.set(id, next)
   emit()
   await persist(next)
@@ -263,6 +277,15 @@ export async function removeSong(id: string) {
   await persist(gone)
   dropPrefs(id)
   void sync()
+}
+
+/** Prueba la contraseña compartida. Devuelve true si con ella se puede editar. */
+export async function unlock(password: string): Promise<boolean> {
+  try { localStorage.setItem(KEY_STORE, password.trim()) } catch { /* sin almacenamiento: vale solo para esta visita */ }
+  await sync()
+  const ok = state.status === 'idle' && !state.readOnly
+  if (!ok) { try { localStorage.removeItem(KEY_STORE) } catch { /* nada que borrar */ } }
+  return ok
 }
 
 /** Busca una canción ya guardada que venga del mismo enlace. */
@@ -285,13 +308,13 @@ export function findByCover(coverUrl: string, songs: CancioneroSong[]) {
 async function api<T>(path: string, init?: RequestInit): Promise<T> {
   if (!navigator.onLine) throw new CancioneroError('Sin conexión. Tus canciones guardadas siguen disponibles.', 'offline')
   let res: Response
-  try { res = await fetch(path, init) }
+  try { res = await fetch(path, { ...init, headers: withKey(init?.headers as Record<string, string> | undefined) }) }
   catch (e) {
     if (e instanceof DOMException && e.name === 'AbortError') throw e
     throw new CancioneroError('No hay conexión con el servidor. Revisa tu señal.', 'offline')
   }
   const data = await res.json().catch(() => null) as (T & { error?: string }) | null
-  if (res.status === 401) throw new CancioneroError(data?.error || 'Inicia sesión para continuar.', 'auth')
+  if (res.status === 401) throw new CancioneroError(data?.error || 'Escribe la contraseña del cancionero para continuar.', 'auth')
   if (!res.ok || !data) throw new CancioneroError(data?.error || 'Algo falló. Intenta de nuevo.', 'failed')
   return data
 }

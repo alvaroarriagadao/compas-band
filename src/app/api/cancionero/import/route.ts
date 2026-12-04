@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server'
-import { getServerUser } from '@/lib/auth-server'
+import { cancioneroAccess } from '@/lib/cancionero-access'
 import { importFromLaCuerda, ImportError } from '@/lib/lacuerda'
 
 export const runtime = 'nodejs'
@@ -8,11 +8,10 @@ export const maxDuration = 30
 
 /**
  * Descarga una canción de LaCuerda (el navegador no puede por CORS) y devuelve { title, artist, text }.
- * Solo acepta lacuerda.net y subdominios, y requiere sesión: no es un proxy abierto.
+ * Solo acepta lacuerda.net y subdominios, y requiere sesión o la contraseña del cancionero: no es un proxy abierto.
  */
 export async function POST(request: Request) {
-  const user = await getServerUser()
-  if (!user) return NextResponse.json({ error: 'Inicia sesión para importar canciones' }, { status: 401 })
+  if ((await cancioneroAccess(request)).kind === 'reader') return NextResponse.json({ error: 'Escribe la contraseña del cancionero para importar canciones' }, { status: 401 })
   let url = ''
   try { url = String((await request.json())?.url ?? '') } catch { /* cuerpo vacío o inválido */ }
   try {

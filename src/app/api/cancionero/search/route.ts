@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server'
-import { getServerUser } from '@/lib/auth-server'
+import { cancioneroAccess } from '@/lib/cancionero-access'
 import { searchLaCuerda, ImportError, type SearchResult } from '@/lib/lacuerda'
 
 export const runtime = 'nodejs'
@@ -12,8 +12,7 @@ const TTL = 10 * 60_000
 
 /** GET /api/cancionero/search?q=tren al sur → { results: [{ title, artist, url, chordVersions }] } */
 export async function GET(request: Request) {
-  const user = await getServerUser()
-  if (!user) return NextResponse.json({ error: 'Inicia sesión para buscar canciones' }, { status: 401 })
+  if ((await cancioneroAccess(request)).kind === 'reader') return NextResponse.json({ error: 'Escribe la contraseña del cancionero para buscar canciones' }, { status: 401 })
   const q = (new URL(request.url).searchParams.get('q') || '').replace(/\s+/g, ' ').trim().slice(0, 80)
   const key = q.toLowerCase()
   try {

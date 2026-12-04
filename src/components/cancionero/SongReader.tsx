@@ -26,7 +26,7 @@ interface Layout { mode: Mode; size: number; cols: number; step: number }
 const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`
 
 /** Vista de lectura: fondo negro, letra blanca, acordes ámbar. Aprovecha toda la pantalla para que entre la canción. */
-export function SongReader({ song, online, onBack, onEdit, onFavorite }: { song: CancioneroSong; online: boolean; onBack: () => void; onEdit: () => void; onFavorite: () => void }) {
+export function SongReader({ song, online, onBack, onEdit, onFavorite }: { song: CancioneroSong; online: boolean; onBack: () => void; onEdit?: () => void; onFavorite: () => void }) {
   const [prefs, setPrefs] = useState<ReadingPrefs>(() => readPrefs(song.id))
   const [layout, setLayout] = useState<Layout | null>(null)
   const [playing, setPlaying] = useState(false)
@@ -299,7 +299,7 @@ export function SongReader({ song, online, onBack, onEdit, onFavorite }: { song:
             </button>
           </div>
         )}
-        <button className="bar-btn" onClick={onEdit} aria-label="Editar canción"><Pencil size={18} /></button>
+        {onEdit && <button className="bar-btn" onClick={onEdit} aria-label="Editar canción"><Pencil size={18} /></button>}
       </header>
 
       <main ref={pageRef} className="cancionero-page" data-mode={mode}>

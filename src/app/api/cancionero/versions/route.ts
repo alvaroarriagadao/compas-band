@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server'
-import { getServerUser } from '@/lib/auth-server'
+import { cancioneroAccess } from '@/lib/cancionero-access'
 import { listChordVersions, ImportError } from '@/lib/lacuerda'
 
 export const runtime = 'nodejs'
@@ -8,8 +8,7 @@ export const maxDuration = 30
 
 /** GET /api/cancionero/versions?url=… → versiones con letra y acordes de esa canción en LaCuerda. */
 export async function GET(request: Request) {
-  const user = await getServerUser()
-  if (!user) return NextResponse.json({ error: 'Inicia sesión para ver otras versiones' }, { status: 401 })
+  if ((await cancioneroAccess(request)).kind === 'reader') return NextResponse.json({ error: 'Escribe la contraseña del cancionero para ver otras versiones' }, { status: 401 })
   try {
     const versions = await listChordVersions(new URL(request.url).searchParams.get('url') || '')
     return NextResponse.json({ versions }, { headers: { 'cache-control': 'private, max-age=600' } })

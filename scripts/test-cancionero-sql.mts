@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { Pool } from '@neondatabase/serverless'
-import { listSongs, upsertSong, deleteSong, setFavorite, type Exec } from '../src/lib/cancionero-sql'
+import { listSongs, upsertSong, deleteSong, setFavorite, listAllSongs, upsertSongShared, deleteSongShared, type Exec } from '../src/lib/cancionero-sql'
 
 const env = Object.fromEntries(readFileSync(new URL('../.env.local', import.meta.url), 'utf8').split('\n')
   .filter(l => l.includes('=') && !l.startsWith('#')).map(l => { const i = l.indexOf('='); return [l.slice(0, i).trim(), l.slice(i + 1).trim().replace(/^"|"$/g, '')] }))
@@ -58,6 +58,17 @@ try {
   await setFavorite(q, ana, song.id, true)   // se borra junto con la canción
   assert.equal(await deleteSong(q, beto, song.id), true, 'el compañero puede borrar')
   assert.deepEqual(await titles(ana), ['Balada', 'zamba'])
+  // cancionero público: se ven todas; con la contraseña compartida se crea, edita y borra cualquiera
+  const mine = async (u: string | null) => (await listAllSongs(q, u)).filter(r => String(r.owner_id).startsWith(tag)).map(r => r.title)
+  assert.deepEqual(await mine(null), ['Balada', 'zamba']); assert.deepEqual(await mine(dani), ['Balada', 'zamba'])
+  const shared = { ...song, id: randomUUID(), title: 'Compartida', updated_at: '2026-12-01T10:00:00.000Z' }
+  assert.equal(await upsertSongShared(q, tag + '-publico', shared), true)
+  assert.equal(await upsertSongShared(q, tag + '-publico', { ...shared, title: 'vieja', updated_at: '2026-11-01T10:00:00.000Z' }), false)
+  const balada = (await listAllSongs(q, null)).find(r => r.title === 'Balada' && String(r.owner_id).startsWith(tag))!
+  assert.equal(await upsertSongShared(q, tag + '-publico', { ...song, id: balada.id as string, title: 'Balada 2', updated_at: new Date().toISOString() }), true)
+  assert.equal((await listAllSongs(q, null)).find(r => r.id === balada.id)?.owner_id, ana, 'editar no cambia al dueño')
+  assert.equal(await deleteSongShared(q, shared.id), true)
+  assert.deepEqual(await mine(null), ['Balada 2', 'zamba'])
   console.log('cancionero-sql.ts: todas las pruebas OK')
 } finally {
   await db.query('rollback')

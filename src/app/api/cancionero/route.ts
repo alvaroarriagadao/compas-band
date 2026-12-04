@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server'
 import { neon } from '@neondatabase/serverless'
-import { getServerUser } from '@/lib/auth-server'
-import { listSongs, upsertSong, deleteSong, setFavorite, type Row } from '@/lib/cancionero-sql'
+import { cancioneroAccess, PUBLIC_OWNER } from '@/lib/cancionero-access'
+import { listAllSongs, upsertSong, upsertSongShared, deleteSong, deleteSongShared, setFavorite, type Row } from '@/lib/cancionero-sql'
 import { normalizeBody } from '@/lib/chords'
 
 export const runtime = 'nodejs'
@@ -21,12 +21,12 @@ const q = (text: string, params: unknown[] = []) => sql().query(text, params) as
 const isUuid = (v: unknown): v is string => typeof v === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v)
 const fail = (status: number, error: string) => NextResponse.json({ error }, { status, headers: { 'cache-control': 'no-store' } })
 
-/** Canciones que ve el usuario: las suyas y las de sus compañeros de banda. */
-export async function GET() {
-  const user = await getServerUser()
-  if (!user) return fail(401, 'Inicia sesión para sincronizar tu cancionero')
+/** El cancionero es público para leer: todas las canciones, y si quien pregunta puede editar. */
+export async function GET(request: Request) {
   try {
-    return NextResponse.json({ me: user.id, songs: await listSongs(q, user.id) }, { headers: { 'cache-control': 'no-store' } })
+    const who = await cancioneroAccess(request)
+    const me = who.kind === 'user' ? who.id : PUBLIC_OWNER
+    return NextResponse.json({ me, canEdit: who.kind !== 'reader', songs: await listAllSongs(q, who.kind === 'user' ? who.id : null) }, { headers: { 'cache-control': 'no-store' } })
   } catch (e) {
     console.error('[api/cancionero]', (e as Error).message)
     return fail(500, 'No se pudo cargar el cancionero')
@@ -35,20 +35,22 @@ export async function GET() {
 
 /** { action: 'upsert', song }, { action: 'delete', id } o { action: 'favorite', id, on } */
 export async function POST(request: Request) {
-  const user = await getServerUser()
-  if (!user) return fail(401, 'Inicia sesión para guardar en tu cancionero')
+  const who = await cancioneroAccess(request)
+  if (who.kind === 'reader') return fail(401, 'Escribe la contraseña del cancionero para hacer cambios')
+  const user = who.kind === 'user' ? who : null
   let body: Row
   try { body = await request.json() } catch { return fail(400, 'JSON inválido') }
 
   try {
     if (body.action === 'delete') {
       if (!isUuid(body.id)) return fail(400, 'Canción inválida')
-      await deleteSong(q, user.id, body.id)
+      // Con sesión borra lo de su banda; lo demás (canciones agregadas con la contraseña) se trata como compartido.
+      if (!user || !(await deleteSong(q, user.id, body.id))) await deleteSongShared(q, body.id)
       return NextResponse.json({ ok: true })
     }
     if (body.action === 'favorite') {
       if (!isUuid(body.id)) return fail(400, 'Canción inválida')
-      await setFavorite(q, user.id, body.id, body.on === true)
+      if (user) await setFavorite(q, user.id, body.id, body.on === true)   // sin cuenta, la estrella vive solo en el teléfono
       return NextResponse.json({ ok: true })
     }
     if (body.action === 'upsert') {
@@ -59,11 +61,12 @@ export async function POST(request: Request) {
       const text = normalizeBody(String(s.body ?? ''))
       if (text.length > 100_000) return fail(400, 'La canción es demasiado larga')
       const when = new Date(String(s.updated_at ?? ''))
-      const applied = await upsertSong(q, user.id, {
+      const input = {
         id: s.id, title, artist: String(s.artist ?? '').trim().slice(0, 200), body: text,
         source_url: s.source_url ? String(s.source_url).slice(0, 500) : null,
         updated_at: (Number.isNaN(when.getTime()) ? new Date() : when).toISOString(),
-      })
+      }
+      const applied = (user && await upsertSong(q, user.id, input)) || await upsertSongShared(q, user?.id ?? PUBLIC_OWNER, input)
       return NextResponse.json({ ok: true, applied })
     }
     return fail(400, 'Acción desconocida')

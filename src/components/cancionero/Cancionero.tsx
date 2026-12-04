@@ -5,7 +5,7 @@ import { useSearchParams } from 'next/navigation'
 import { Search, X, Plus, Check, LoaderCircle, WifiOff, Link2, RefreshCw, CloudUpload, CircleCheck, ClipboardPaste, ExternalLink, Star } from 'lucide-react'
 import {
   type CancioneroSong, type LaCuerdaResult, type SongDraft, CancioneroError,
-  useCancionero, saveSong, removeSong, importSong, searchLaCuerda, findByCover, sync, toggleFavorite,
+  useCancionero, saveSong, removeSong, importSong, searchLaCuerda, findByCover, sync, toggleFavorite, unlock,
 } from '@/lib/cancionero-store'
 import { SongReader } from './SongReader'
 import { SongEditor } from './SongEditor'
@@ -34,7 +34,7 @@ interface Editing { draft: SongDraft; isNew: boolean }
 interface Remote { q: string; results: LaCuerdaResult[]; error: string }
 
 export function Cancionero() {
-  const { ready, songs, pending, status, online } = useCancionero()
+  const { ready, songs, pending, status, online, readOnly } = useCancionero()
   const openId = useSearchParams().get('c')
   const [query, setQuery] = useState('')
   const [remote, setRemote] = useState<Remote>({ q: '', results: [], error: '' })
@@ -48,7 +48,7 @@ export function Cancionero() {
   const current = openId ? songs.find(s => s.id === openId) : undefined
   const q = query.replace(/\s+/g, ' ').trim()
   const isUrl = looksLikeUrl(q)
-  const signedOut = status === 'auth'
+  const signedOut = readOnly || status === 'auth'
   const searchable = !isUrl && plain(q).length >= 3 && online && !signedOut
 
   // ---- navegación dentro de la misma página: ?c=<id> abre una canción ----
@@ -102,6 +102,7 @@ export function Cancionero() {
   // ---- acciones ----
   async function importUrl(url: string, thenOpen: boolean) {
     if (busy) return
+    if (signedOut) { setNotice('Escribe la contraseña del cancionero para agregar canciones'); return }
     const site = otherSite(url)
     if (site) {
       // Solo LaCuerda deja descargar sus canciones desde el servidor; del resto se copia y se pega.
@@ -182,11 +183,7 @@ export function Cancionero() {
           <span>Sin conexión. Puedes leer, transportar y editar tus canciones; buscar e importar vuelven cuando haya señal.</span>
         </p>
       )}
-      {signedOut && online && (
-        <p className="text-xs rounded-xl px-3 py-2.5 mt-1 mb-3" style={{ background: 'var(--bg-card)', color: 'var(--text-secondary)', border: '1px solid var(--border)' }}>
-          <a href="/login" className="font-bold underline" style={{ color: 'var(--accent)' }}>Inicia sesión</a> para buscar, importar y guardar tu cancionero en la nube.
-        </p>
-      )}
+      {signedOut && online && <Unlock />}
       {failure && (
         <div className="rounded-2xl p-4 mt-1 mb-3 fade-in" role="alert"
           style={failure.site ? { background: 'var(--bg-card)', border: '1px solid var(--border-bright)' } : { background: 'rgba(239,68,68,0.08)', border: '1px solid rgba(239,68,68,0.3)' }}>
@@ -291,7 +288,7 @@ export function Cancionero() {
         </section>
       )}
 
-      {ready && (
+      {ready && !signedOut && (
         <button onClick={() => writeByHand()} className="mt-6 w-full flex items-center justify-center gap-2 py-3 rounded-2xl border-2 border-dashed text-sm font-medium"
           style={{ borderColor: 'var(--border-bright)', color: 'var(--text-secondary)' }}>
           <Plus size={15} /> Escribir o pegar una canción a mano
@@ -307,13 +304,51 @@ export function Cancionero() {
 
       {current && (
         <SongReader key={current.id} song={current} online={online && !signedOut} onBack={close} onFavorite={() => void toggleFavorite(current.id)}
-          onEdit={() => setEditing({ isNew: false, draft: { id: current.id, title: current.title, artist: current.artist, body: current.body } })} />
+          onEdit={signedOut ? undefined : () => setEditing({ isNew: false, draft: { id: current.id, title: current.title, artist: current.artist, body: current.body } })} />
       )}
       {editing && (
         <SongEditor key={editing.draft.id ?? 'new'} initial={editing.draft} isNew={editing.isNew} onSave={save} onCancel={() => setEditing(null)}
           onDelete={!editing.isNew && current ? () => remove(current) : undefined} />
       )}
     </div>
+  )
+}
+
+/** Sin sesión ni contraseña el cancionero es de solo lectura; con la contraseña compartida se puede agregar y editar. */
+function Unlock() {
+  const [open, setOpen] = useState(false)
+  const [value, setValue] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  async function submit(e: React.FormEvent) {
+    e.preventDefault()
+    if (!value.trim() || busy) return
+    setBusy(true); setError('')
+    const ok = await unlock(value)
+    setBusy(false)
+    if (!ok) setError('Esa no es la contraseña, o no hay conexión.')
+  }
+  if (!open) {
+    return (
+      <p className="text-xs rounded-xl px-3 py-2.5 mt-1 mb-3" style={{ background: 'var(--bg-card)', color: 'var(--text-secondary)', border: '1px solid var(--border)' }}>
+        Puedes leer y transportar todas las canciones. Para buscar, agregar o editar,{' '}
+        <button onClick={() => setOpen(true)} className="font-bold underline" style={{ color: 'var(--accent)' }}>escribe la contraseña</button>
+        {' '}o <a href="/login" className="font-bold underline" style={{ color: 'var(--accent)' }}>inicia sesión</a>.
+      </p>
+    )
+  }
+  return (
+    <form onSubmit={submit} className="rounded-xl p-3 mt-1 mb-3" style={{ background: 'var(--bg-card)', border: '1px solid var(--border-bright)' }}>
+      <label className="text-xs font-semibold block mb-1.5" style={{ color: 'var(--text-secondary)' }} htmlFor="cancionero-key">Contraseña del cancionero</label>
+      <div className="flex gap-2">
+        <input id="cancionero-key" type="password" value={value} onChange={e => setValue(e.target.value)} autoFocus autoCapitalize="off" autoCorrect="off" autoComplete="off"
+          className="flex-1 min-w-0 px-3 rounded-xl outline-none" style={{ height: 44, fontSize: 16, background: 'var(--bg-elevated)', border: '1px solid var(--border)', color: 'var(--text-primary)' }} />
+        <button type="submit" disabled={busy || !value.trim()} className="px-4 rounded-xl text-sm font-bold" style={{ height: 44, background: 'var(--accent)', color: '#000', opacity: busy || !value.trim() ? 0.5 : 1 }}>
+          {busy ? 'Revisando…' : 'Entrar'}
+        </button>
+      </div>
+      {error && <p className="text-xs mt-2" role="alert" style={{ color: 'var(--red)' }}>{error}</p>}
+    </form>
   )
 }
 

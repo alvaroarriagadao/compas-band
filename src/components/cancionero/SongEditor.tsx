@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import { X, Trash2 } from 'lucide-react'
+import { X, Trash2, ClipboardPaste, ExternalLink } from 'lucide-react'
 import type { SongDraft } from '@/lib/cancionero-store'
 
 const field: React.CSSProperties = { background: 'var(--bg-elevated)', border: '1px solid var(--border)', color: 'var(--text-primary)', fontSize: 16 }
@@ -31,6 +31,16 @@ export function SongEditor({ initial, isNew, onSave, onCancel, onDelete }: {
     await onSave({ ...initial, title, artist, body })
     setSaving(false)
   }
+  async function paste() {
+    try {
+      const text = await navigator.clipboard.readText()
+      if (text.trim()) { setBody(text); setError('') }
+      else setError('El portapapeles está vacío: copia primero la letra con sus acordes.')
+    } catch { setError('El navegador no dejó leer el portapapeles. Mantén presionado el cuadro de texto y elige Pegar.') }
+  }
+  let sourceHost = ''
+  try { if (initial.source_url) sourceHost = new URL(initial.source_url).hostname.replace(/^www\./, '') } catch { /* enlace inválido */ }
+
   function cancel() {
     if (changed && !window.confirm('¿Descartar los cambios?')) return
     onCancel()
@@ -54,6 +64,19 @@ export function SongEditor({ initial, isNew, onSave, onCancel, onDelete }: {
           <input value={artist} onChange={e => setArtist(e.target.value)} placeholder="Juanes"
             className="w-full px-3.5 py-2.5 rounded-xl outline-none" style={field} />
         </label>
+        {isNew && !body.trim() && (
+          <div className="flex flex-wrap gap-2 mb-3">
+            {sourceHost && (
+              <a href={initial.source_url!} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl text-sm font-semibold"
+                style={{ background: 'var(--bg-elevated)', color: 'var(--text-primary)', border: '1px solid var(--border)' }}>
+                <ExternalLink size={15} /> Abrir {sourceHost}
+              </a>
+            )}
+            <button type="button" onClick={paste} className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl text-sm font-bold" style={{ background: 'var(--accent)', color: '#000' }}>
+              <ClipboardPaste size={15} /> Pegar lo copiado
+            </button>
+          </div>
+        )}
         <label className="block">
           <span className="text-xs font-semibold block mb-1" style={{ color: 'var(--text-muted)' }}>Letra y acordes</span>
           <textarea value={body} onChange={e => setBody(e.target.value)} wrap="off" spellCheck={false} autoCapitalize="off" autoCorrect="off"

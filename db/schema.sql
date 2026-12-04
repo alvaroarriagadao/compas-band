@@ -260,3 +260,11 @@ create table if not exists cancionero_songs (
   updated_at timestamptz not null default now()
 );
 create index if not exists cancionero_songs_owner_idx on cancionero_songs(owner_id);
+
+-- Favoritas: cada persona marca las suyas, aunque la canción sea de un compañero de banda.
+create table if not exists cancionero_favorites (
+  user_id text not null,
+  song_id uuid not null references cancionero_songs(id) on delete cascade,
+  created_at timestamptz not null default now(),
+  primary key (user_id, song_id)
+);

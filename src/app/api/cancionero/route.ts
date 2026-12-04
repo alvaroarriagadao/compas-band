@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server'
 import { neon } from '@neondatabase/serverless'
 import { getServerUser } from '@/lib/auth-server'
-import { listSongs, upsertSong, deleteSong, type Row } from '@/lib/cancionero-sql'
+import { listSongs, upsertSong, deleteSong, setFavorite, type Row } from '@/lib/cancionero-sql'
 import { normalizeBody } from '@/lib/chords'
 
 export const runtime = 'nodejs'
@@ -33,7 +33,7 @@ export async function GET() {
   }
 }
 
-/** { action: 'upsert', song } o { action: 'delete', id } */
+/** { action: 'upsert', song }, { action: 'delete', id } o { action: 'favorite', id, on } */
 export async function POST(request: Request) {
   const user = await getServerUser()
   if (!user) return fail(401, 'Inicia sesión para guardar en tu cancionero')
@@ -44,6 +44,11 @@ export async function POST(request: Request) {
     if (body.action === 'delete') {
       if (!isUuid(body.id)) return fail(400, 'Canción inválida')
       await deleteSong(q, user.id, body.id)
+      return NextResponse.json({ ok: true })
+    }
+    if (body.action === 'favorite') {
+      if (!isUuid(body.id)) return fail(400, 'Canción inválida')
+      await setFavorite(q, user.id, body.id, body.on === true)
       return NextResponse.json({ ok: true })
     }
     if (body.action === 'upsert') {

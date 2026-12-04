@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowLeft, Minus, Plus, Pencil, ExternalLink, LoaderCircle, Play, Pause } from 'lucide-react'
+import { ArrowLeft, Minus, Plus, Pencil, ExternalLink, LoaderCircle, Play, Pause, Star } from 'lucide-react'
 import { buildSheet, groupSheet, columnsThatFit, type SheetLine } from '@/lib/chords'
 import {
   type CancioneroSong, type ReadingPrefs, type SongVersion,
@@ -26,7 +26,7 @@ interface Layout { mode: Mode; size: number; cols: number; step: number }
 const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`
 
 /** Vista de lectura: fondo negro, letra blanca, acordes ámbar. Aprovecha toda la pantalla para que entre la canción. */
-export function SongReader({ song, online, onBack, onEdit }: { song: CancioneroSong; online: boolean; onBack: () => void; onEdit: () => void }) {
+export function SongReader({ song, online, onBack, onEdit, onFavorite }: { song: CancioneroSong; online: boolean; onBack: () => void; onEdit: () => void; onFavorite: () => void }) {
   const [prefs, setPrefs] = useState<ReadingPrefs>(() => readPrefs(song.id))
   const [layout, setLayout] = useState<Layout | null>(null)
   const [playing, setPlaying] = useState(false)
@@ -306,6 +306,9 @@ export function SongReader({ song, online, onBack, onEdit }: { song: CancioneroS
         <div className="cancionero-title">
           <h1>{song.title}</h1>
           {song.artist && <p>{song.artist}</p>}
+          <button className="star" onClick={onFavorite} aria-pressed={!!song.favorite} aria-label={song.favorite ? 'Quitar de favoritas' : 'Marcar como favorita'}>
+            <Star size={18} fill={song.favorite ? 'currentColor' : 'none'} />
+          </button>
         </div>
         <span ref={probeRef} className="cancionero-probe" aria-hidden>0000000000</span>
         <div ref={sheetRef} className="cancionero-sheet" data-ready={layout ? '' : undefined}
@@ -340,7 +343,16 @@ function SourceFooter({ song, online }: { song: CancioneroSong; online: boolean 
   const [busy, setBusy] = useState<'list' | number | null>(null)
   const [error, setError] = useState('')
   const url = song.source_url
-  if (!url || !/lacuerda\.net\//i.test(url)) return <div className="cancionero-source" />
+  if (!url || !/^https?:\/\//i.test(url)) return <div className="cancionero-source" />
+  if (!/lacuerda\.net\//i.test(url)) {
+    let host = url
+    try { host = new URL(url).hostname.replace(/^www\./, '') } catch { /* se muestra tal cual */ }
+    return (
+      <div className="cancionero-source">
+        <p>Copiada de {host}. <a href={url} target="_blank" rel="noopener noreferrer">Ver original <ExternalLink size={11} style={{ display: 'inline', verticalAlign: '-1px' }} /></a></p>
+      </div>
+    )
+  }
   const current = Number(/-(\d)\.shtml$/i.exec(url)?.[1] ?? 1)
 
   async function load() {

@@ -49,6 +49,10 @@ for (const ok of [
   'C#m       F# A       C#m  (4 veces) PAUSA',
   'C#m       F# A       C#m  (4 veces)',
   'Am F (solo de guitarra)',
+  '[Intro] F  Am  F  Am',
+  '( Am  G  F  G )',
+  '  C   Am                             F',
+  'D7(4/9)  C6/9  A7M  F#m7(5-)  Bº',
 ]) {
   assert.ok(isChordLine(ok), `"${ok}" debe ser línea de acordes`)
 }
@@ -83,6 +87,10 @@ for (const no of [
   'A E quien le importa',
   'Am (solo)',
   'toca Am F C G despacio y luego',
+  'E|------------------------------------------| ',
+  'G|------------------------------------------|',
+  'B|--------10-----8\\6--6-----6--5--3--1------| ',
+  'Parte 1 de 2',
 ]) {
   assert.ok(!isChordLine(no), `"${no}" NO debe ser línea de acordes`)
 }
@@ -214,6 +222,13 @@ assert.equal(transposeLine('C#m       F# A       C#m  (4 veces) PAUSA', 1), 'Dm 
   assert.equal(buildSheet(verse(44), 0).fitLength, 44)
   assert.equal(buildSheet('solo letra\nsin acordes', 0).fitLength, 0)
 }
+
+// ---- formato de Cifra Club ----
+assert.equal(classifyLine('E|------------------------------------------| '), 'tab')
+assert.equal(classifyLine('[Tab - Intro]'), 'label')
+assert.equal(classifyLine('[Pré-Refrão 1]'), 'label')
+assert.equal(transposeLine('D7(4/9)  C6/9  D/F#', 2), 'E7(4/9)  D6/9  E/G#')
+assert.equal(normalizeBody('\u200b[Intro] F  Am\n\u200bG      Am\n  Oh, life'), '[Intro] F  Am\nG      Am\n  Oh, life')
 
 // ---- bloques y columnas ----
 {

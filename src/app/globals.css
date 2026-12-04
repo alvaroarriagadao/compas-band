@@ -137,6 +137,8 @@ input[type="range"].volume-slider::-webkit-slider-thumb {
 .cancionero-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; margin-bottom: 6px; }
 .cancionero-title h1 { font-size: 17px; font-weight: 800; line-height: 1.25; letter-spacing: -0.01em; }
 .cancionero-title p { font-size: 13px; line-height: 1.25; color: #9a9aa6; }
+.cancionero-title .star { margin: -8px -6px -8px auto; width: 40px; height: 36px; display: flex; align-items: center; justify-content: center; color: #6d6d78; -webkit-tap-highlight-color: transparent; }
+.cancionero-title .star[aria-pressed="true"] { color: #ffb224; }
 
 /* La hoja: monoespaciada y sin partir líneas, para que cada acorde quede sobre su sílaba. */
 .cancionero-sheet, .cancionero-probe { font-family: var(--font-sheet), ui-monospace, 'SF Mono', Menlo, Consolas, 'Roboto Mono', monospace; white-space: pre; font-weight: 500;

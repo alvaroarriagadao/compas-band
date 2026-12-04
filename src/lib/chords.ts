@@ -22,7 +22,8 @@ export type LineKind = 'chords' | 'label' | 'tab' | 'lyrics' | 'empty'
 
 const ROOT = '(?:DO|RE|MI|FA|SOL|LA|SI|[A-G])'
 const ACC = '[#b♯♭]?'
-const QUALITY = '(?:maj|min|dim|aug|sus|add|m|M|\\d|\\+|-|°|º|ø|Δ|\\(|\\)|[#b♯♭](?=\\d))*'
+// Incluye las cifras brasileñas: 7M, 5+, (4/9), 6/9, º
+const QUALITY = '(?:maj|min|dim|aug|sus|add|m|M|\\d|\\+|-|°|º|ø|Δ|\\(|\\)|[#b♯♭](?=\\d)|/(?=\\d))*'
 const CHORD_RE = new RegExp(`^(\\(?)(${ROOT})(${ACC})(${QUALITY})(?:/(${ROOT})(${ACC}))?(\\)?)$`)
 
 // Rellenos que pueden acompañar a los acordes sin dejar de ser una línea de acordes.
@@ -113,7 +114,7 @@ function annotatedChordTokens(text: string): Seg[] | null {
  * Se permite una etiqueta inicial: "Intro: LAm FA", "[Coro] DO SOL" o "Intro LAm FA".
  */
 export function parseChordLine(line: string): Seg[] | null {
-  if (!line.trim()) return null
+  if (!line.trim() || isTabLine(line)) return null   // "E|-----------|" es tablatura, no el acorde MI
   // Primero la lectura estricta (con o sin etiqueta); las anotaciones son el último recurso.
   return chordLineWith(line, chordTokens) ?? chordLineWith(line, annotatedChordTokens)
 }
@@ -305,7 +306,7 @@ export function columnsThatFit(width: number, gap: number, lineWidth: number) {
 
 /** Limpia un texto pegado o importado: saltos de línea, tabulaciones y espacios finales. */
 export function normalizeBody(text: string) {
-  const lines = text.replace(/\r\n?/g, '\n').replace(/ /g, ' ').split('\n').map(l => {
+  const lines = text.replace(/\r\n?/g, '\n').replace(/\u00a0/g, ' ').replace(/[\u200b\u200c\u200d\ufeff]/g, '').split('\n').map(l => {
     let out = ''
     for (const ch of l) out += ch === '\t' ? ' '.repeat(8 - (out.length % 8)) : ch
     return out.trimEnd()

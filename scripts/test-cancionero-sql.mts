@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { Pool } from '@neondatabase/serverless'
-import { listSongs, upsertSong, deleteSong, type Exec } from '../src/lib/cancionero-sql'
+import { listSongs, upsertSong, deleteSong, setFavorite, type Exec } from '../src/lib/cancionero-sql'
 
 const env = Object.fromEntries(readFileSync(new URL('../.env.local', import.meta.url), 'utf8').split('\n')
   .filter(l => l.includes('=') && !l.startsWith('#')).map(l => { const i = l.indexOf('='); return [l.slice(0, i).trim(), l.slice(i + 1).trim().replace(/^"|"$/g, '')] }))
@@ -47,6 +47,15 @@ try {
   await upsertSong(q, ana, { ...song, id: randomUUID(), title: 'zamba', updated_at: '2026-12-01T10:00:00.000Z' })
   await upsertSong(q, ana, { ...song, id: randomUUID(), title: 'Balada', updated_at: '2026-12-01T10:00:00.000Z' })
   assert.deepEqual(await titles(ana), ['Balada', 'futuro', 'zamba'])
+  // favoritas: son de cada persona, y no se puede marcar lo que no se ve
+  const fav = async (u: string) => (await listSongs(q, u)).filter(r => r.favorite).map(r => r.title)
+  assert.equal(await setFavorite(q, beto, song.id, true), true)
+  assert.equal(await setFavorite(q, beto, song.id, true), false, 'marcar dos veces no duplica')
+  assert.deepEqual(await fav(beto), ['futuro']); assert.deepEqual(await fav(ana), [])
+  assert.equal(await setFavorite(q, dani, song.id, true), false)
+  assert.equal(await setFavorite(q, beto, song.id, false), true)
+  assert.deepEqual(await fav(beto), [])
+  await setFavorite(q, ana, song.id, true)   // se borra junto con la canción
   assert.equal(await deleteSong(q, beto, song.id), true, 'el compañero puede borrar')
   assert.deepEqual(await titles(ana), ['Balada', 'zamba'])
   console.log('cancionero-sql.ts: todas las pruebas OK')

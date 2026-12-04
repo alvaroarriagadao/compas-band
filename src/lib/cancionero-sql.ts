@@ -16,7 +16,8 @@ const VISIBLE = `with mine as (
 
 export function listSongs(q: Exec, userId: string) {
   return q(`${VISIBLE}
-    select id, owner_id, title, artist, body, source_url, created_at, updated_at
+    select id, owner_id, title, artist, body, source_url, created_at, updated_at,
+      exists (select 1 from cancionero_favorites f where f.user_id = $1 and f.song_id = cancionero_songs.id) as favorite
     from cancionero_songs where owner_id in (select user_id from mates)
     order by lower(title), created_at`, [userId])
 }
@@ -40,5 +41,15 @@ export async function upsertSong(q: Exec, userId: string, s: SongInput): Promise
 export async function deleteSong(q: Exec, userId: string, id: string): Promise<boolean> {
   const rows = await q(`${VISIBLE}
     delete from cancionero_songs where id = $2 and owner_id in (select user_id from mates) returning id`, [userId, id])
+  return rows.length > 0
+}
+
+/** Marca o desmarca una canción como favorita de este usuario (solo si la puede ver). */
+export async function setFavorite(q: Exec, userId: string, id: string, on: boolean): Promise<boolean> {
+  if (!on) { await q('delete from cancionero_favorites where user_id = $1 and song_id = $2', [userId, id]); return true }
+  const rows = await q(`${VISIBLE}
+    insert into cancionero_favorites (user_id, song_id)
+    select $1, id from cancionero_songs where id = $2 and owner_id in (select user_id from mates)
+    on conflict do nothing returning song_id`, [userId, id])
   return rows.length > 0
 }

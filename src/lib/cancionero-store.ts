@@ -17,6 +17,10 @@ export interface CancioneroSong {
   dirty?: boolean
   /** Eliminada en este teléfono; falta avisarle al servidor. */
   deleted?: boolean
+  /** Favorita de quien usa este teléfono. */
+  favorite?: boolean
+  /** Cambió la estrella y falta avisarle al servidor. */
+  favDirty?: boolean
   /** El servidor no la aceptó (p. ej. demasiado larga): se conserva aquí y no se reintenta hasta que se edite. */
   rejected?: boolean
 }
@@ -87,7 +91,7 @@ function emit(patch: Partial<CancioneroState> = {}) {
   state = {
     ...state, ...patch,
     songs: all.filter(s => !s.deleted).sort(byTitle),
-    pending: all.filter(s => s.dirty || s.deleted).length,
+    pending: all.filter(s => s.dirty || s.deleted || s.favDirty).length,
   }
   listeners.forEach(l => l())
 }
@@ -166,7 +170,20 @@ async function run() {
       else if (!res.ok) { if (cur.updated_at === sent) { const kept = { ...cur, rejected: true }; records.set(cur.id, kept); await persist(kept) } }
       else if (cur.updated_at === sent) { const clean = { ...cur, dirty: false }; records.set(cur.id, clean); await persist(clean) }
     }
-    if (pending.length) {
+    // Estrellas cambiadas aquí (después de subir las canciones nuevas, para que el servidor ya las conozca).
+    const stars = [...records.values()].filter(s => s.favDirty && !s.deleted && !(s.dirty && s.rejected))
+    for (const rec of stars) {
+      const sent = !!rec.favorite
+      const res = await fetch('/api/cancionero', {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ action: 'favorite', id: rec.id, on: sent }),
+      })
+      if (res.status === 401) { emit({ status: 'auth' }); return }
+      if (!res.ok && res.status !== 400) throw new Error(`HTTP ${res.status}`)
+      const cur = records.get(rec.id)
+      if (cur && !!cur.favorite === sent) { const clean = { ...cur, favDirty: false }; records.set(cur.id, clean); await persist(clean) }
+    }
+    if (pending.length || stars.length) {
       server = await pull()
       if (server === 'auth') { emit({ status: 'auth' }); return }
     }
@@ -180,6 +197,7 @@ async function run() {
       records.set(s.id, {
         id: s.id, title: s.title, artist: s.artist || '', body: s.body || '', source_url: s.source_url || null,
         created_at: new Date(s.created_at).toISOString(), updated_at: new Date(s.updated_at).toISOString(),
+        ...(cur?.favDirty ? { favorite: cur.favorite, favDirty: true } : { favorite: !!s.favorite }),
       })
     }
     for (const cur of [...records.values()]) if (!seen.has(cur.id) && !cur.dirty && !cur.deleted) records.delete(cur.id)
@@ -212,6 +230,7 @@ export async function saveSong(draft: SongDraft): Promise<CancioneroSong> {
     artist: draft.artist.trim(),
     body: normalizeBody(draft.body),
     source_url: draft.source_url !== undefined ? draft.source_url || null : prev?.source_url ?? null,
+    favorite: prev?.favorite, favDirty: prev?.favDirty,
     created_at: prev?.created_at ?? now,
     // siempre posterior a la versión anterior, aunque el reloj del teléfono esté atrasado
     updated_at: prev && prev.updated_at >= now ? new Date(new Date(prev.updated_at).getTime() + 1).toISOString() : now,
@@ -222,6 +241,17 @@ export async function saveSong(draft: SongDraft): Promise<CancioneroSong> {
   await persist(song)
   void sync()
   return song
+}
+
+/** Marca o desmarca la estrella. Queda al instante en el teléfono y se sube cuando haya conexión. */
+export async function toggleFavorite(id: string) {
+  const cur = records.get(id)
+  if (!cur || cur.deleted) return
+  const next = { ...cur, favorite: !cur.favorite, favDirty: true }
+  records.set(id, next)
+  emit()
+  await persist(next)
+  void sync()
 }
 
 export async function removeSong(id: string) {

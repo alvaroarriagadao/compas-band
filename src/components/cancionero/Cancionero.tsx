@@ -2,16 +2,33 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'next/navigation'
-import { Search, X, Plus, Check, LoaderCircle, WifiOff, ChevronRight, Link2, RefreshCw, CloudUpload, CircleCheck, ClipboardPaste } from 'lucide-react'
+import { Search, X, Plus, Check, LoaderCircle, WifiOff, Link2, RefreshCw, CloudUpload, CircleCheck, ClipboardPaste, ExternalLink, Star } from 'lucide-react'
 import {
   type CancioneroSong, type LaCuerdaResult, type SongDraft, CancioneroError,
-  useCancionero, saveSong, removeSong, importSong, searchLaCuerda, findByCover, sync,
+  useCancionero, saveSong, removeSong, importSong, searchLaCuerda, findByCover, sync, toggleFavorite,
 } from '@/lib/cancionero-store'
 import { SongReader } from './SongReader'
 import { SongEditor } from './SongEditor'
 
 const plain = (s: string) => s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '')
-const looksLikeUrl = (s: string) => /^https?:\/\//i.test(s.trim()) || /(^|\.)lacuerda\.net\//i.test(s.trim())
+const looksLikeUrl = (s: string) => /^https?:\/\//i.test(s.trim()) || /^(?:[\w-]+\.)*(?:lacuerda\.net|cifraclub\.com(?:\.br)?)\//i.test(s.trim())
+const withScheme = (s: string) => /^https?:\/\//i.test(s.trim()) ? s.trim() : `https://${s.trim()}`
+
+/** Sitio de un enlace que no es LaCuerda (el único que el servidor puede descargar), o null. */
+function otherSite(url: string): { name: string; title: string; artist: string } | null {
+  try {
+    const u = new URL(withScheme(url))
+    const host = u.hostname.toLowerCase().replace(/^www\./, '')
+    if (host === 'lacuerda.net' || host.endsWith('.lacuerda.net')) return null
+    const words = (slug = '') => decodeURIComponent(slug).replace(/\.html?$/i, '').replace(/[-_]+/g, ' ').trim().replace(/(^|\s)(\p{L})/gu, (_, a: string, b: string) => a + b.toUpperCase())
+    if (/(^|\.)cifraclub\.com(\.br)?$/.test(host)) {
+      // cifraclub.com/<artista>/<canción>/[simplificada.html]
+      const [artist, song] = u.pathname.split('/').filter(Boolean)
+      return { name: 'Cifra Club', artist: words(artist), title: words(song) }
+    }
+    return { name: host, title: '', artist: '' }
+  } catch { return null }
+}
 
 interface Editing { draft: SongDraft; isNew: boolean }
 interface Remote { q: string; results: LaCuerdaResult[]; error: string }
@@ -22,7 +39,7 @@ export function Cancionero() {
   const [query, setQuery] = useState('')
   const [remote, setRemote] = useState<Remote>({ q: '', results: [], error: '' })
   const [busy, setBusy] = useState<string | null>(null)        // enlace que se está importando
-  const [failure, setFailure] = useState<{ message: string; url: string } | null>(null)
+  const [failure, setFailure] = useState<{ message: string; url: string; site?: string } | null>(null)
   const [notice, setNotice] = useState('')
   const [editing, setEditing] = useState<Editing | null>(null)
   const pushed = useRef(0)
@@ -76,14 +93,21 @@ export function Cancionero() {
   }, [notice])
 
   const filtered = useMemo(() => {
-    if (!q || isUrl) return songs
-    const words = plain(q).split(' ')
-    return songs.filter(s => { const hay = plain(`${s.title} ${s.artist}`); return words.every(w => hay.includes(w)) })
+    const words = !q || isUrl ? [] : plain(q).split(' ')
+    const match = songs.filter(s => { const hay = plain(`${s.title} ${s.artist}`); return words.every(w => hay.includes(w)) })
+    // Las favoritas van primero; dentro de cada grupo se mantiene el orden por título.
+    return [...match.filter(s => s.favorite), ...match.filter(s => !s.favorite)]
   }, [songs, q, isUrl])
 
   // ---- acciones ----
   async function importUrl(url: string, thenOpen: boolean) {
     if (busy) return
+    const site = otherSite(url)
+    if (site) {
+      // Solo LaCuerda deja descargar sus canciones desde el servidor; del resto se copia y se pega.
+      setFailure({ url: withScheme(url), site: site.name, message: `${site.name} no permite descargar sus canciones desde otra aplicación.` })
+      return
+    }
     setBusy(url); setFailure(null)
     try {
       const { song, existed } = await importSong(url)
@@ -97,7 +121,8 @@ export function Cancionero() {
   }
   function writeByHand(sourceUrl?: string) {
     setFailure(null)
-    setEditing({ isNew: true, draft: { title: '', artist: '', body: '', source_url: sourceUrl && looksLikeUrl(sourceUrl) ? sourceUrl : null } })
+    const site = sourceUrl ? otherSite(sourceUrl) : null
+    setEditing({ isNew: true, draft: { title: site?.title ?? '', artist: site?.artist ?? '', body: '', source_url: sourceUrl && looksLikeUrl(sourceUrl) ? withScheme(sourceUrl) : null } })
   }
   async function save(draft: SongDraft) {
     const wasNew = editing?.isNew
@@ -163,12 +188,23 @@ export function Cancionero() {
         </p>
       )}
       {failure && (
-        <div className="rounded-2xl p-4 mt-1 mb-3 fade-in" role="alert" style={{ background: 'rgba(239,68,68,0.08)', border: '1px solid rgba(239,68,68,0.3)' }}>
+        <div className="rounded-2xl p-4 mt-1 mb-3 fade-in" role="alert"
+          style={failure.site ? { background: 'var(--bg-card)', border: '1px solid var(--border-bright)' } : { background: 'rgba(239,68,68,0.08)', border: '1px solid rgba(239,68,68,0.3)' }}>
           <p className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>{failure.message}</p>
-          <p className="text-xs mt-1 mb-3" style={{ color: 'var(--text-secondary)' }}>También puedes copiar la letra con sus acordes y pegarla tú.</p>
-          <button onClick={() => writeByHand(failure.url)} className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-bold" style={{ background: 'var(--accent)', color: '#000' }}>
-            <ClipboardPaste size={15} /> Pegar el texto a mano
-          </button>
+          <p className="text-xs mt-1 mb-3" style={{ color: 'var(--text-secondary)' }}>
+            {failure.site ? 'Abre la página, copia la letra con sus acordes y pégala aquí: se guarda igual que las demás.' : 'También puedes copiar la letra con sus acordes y pegarla tú.'}
+          </p>
+          <div className="flex flex-wrap gap-2">
+            {failure.site && (
+              <a href={failure.url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-bold"
+                style={{ background: 'var(--bg-elevated)', color: 'var(--text-primary)', border: '1px solid var(--border-bright)' }}>
+                <ExternalLink size={15} /> Abrir en {failure.site}
+              </a>
+            )}
+            <button onClick={() => writeByHand(failure.url)} className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-bold" style={{ background: 'var(--accent)', color: '#000' }}>
+              <ClipboardPaste size={15} /> {failure.site ? 'Pegar la canción' : 'Pegar el texto a mano'}
+            </button>
+          </div>
         </div>
       )}
 
@@ -195,7 +231,11 @@ export function Cancionero() {
                       {s.artist || 'Sin artista'}{s.dirty && <span style={{ color: 'var(--accent)' }}> · por subir</span>}
                     </span>
                   </button>
-                  <ChevronRight size={16} style={{ color: 'var(--text-muted)', flex: 'none', marginRight: 8 }} aria-hidden />
+                  <button className="add" onClick={() => void toggleFavorite(s.id)} aria-pressed={!!s.favorite}
+                    aria-label={s.favorite ? `Quitar ${s.title} de favoritas` : `Marcar ${s.title} como favorita`}
+                    style={{ color: s.favorite ? 'var(--accent)' : 'var(--text-muted)' }}>
+                    <Star size={19} fill={s.favorite ? 'currentColor' : 'none'} />
+                  </button>
                 </div>
               ))}
             </div>
@@ -266,7 +306,7 @@ export function Cancionero() {
       )}
 
       {current && (
-        <SongReader key={current.id} song={current} online={online && !signedOut} onBack={close}
+        <SongReader key={current.id} song={current} online={online && !signedOut} onBack={close} onFavorite={() => void toggleFavorite(current.id)}
           onEdit={() => setEditing({ isNew: false, draft: { id: current.id, title: current.title, artist: current.artist, body: current.body } })} />
       )}
       {editing && (

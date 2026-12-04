@@ -245,3 +245,18 @@ alter table shared_expenses add column if not exists payer_shares boolean not nu
 
 -- Movimientos de caja: gastos (restan) e ingresos (suman)
 alter table treasury_expenses add column if not exists kind text not null default 'expense' check (kind in ('expense','income'));
+
+-- Cancionero: letras con acordes en texto plano (acordes en una línea sobre la letra).
+-- El id lo genera el cliente para poder crear canciones sin conexión; updated_at decide qué versión gana al sincronizar.
+create table if not exists cancionero_songs (
+  id uuid primary key default gen_random_uuid(),
+  owner_id text not null,
+  title text not null,
+  artist text not null default '',
+  body text not null default '',
+  source_url text,
+  updated_by text,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+create index if not exists cancionero_songs_owner_idx on cancionero_songs(owner_id);

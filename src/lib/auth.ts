@@ -28,9 +28,47 @@ export async function signUp(email: string, password: string): Promise<{ user: A
   return { user, pendingVerification: !data?.token, error: null }
 }
 
+/** La app vuelve a preguntar quién está usando este dispositivo (tras entrar o salir). */
+export const AUTH_CHANGED = 'compas-auth-changed'
+const announce = () => window.dispatchEvent(new Event(AUTH_CHANGED))
+
+const LAST_EMAIL = 'compas-last-email'
+/** Último correo con el que se entró en este dispositivo: el formulario lo trae escrito. */
+export const lastEmail = () => { try { return localStorage.getItem(LAST_EMAIL) || '' } catch { return '' } }
+export const rememberEmail = (email: string) => { try { localStorage.setItem(LAST_EMAIL, email.trim().toLowerCase()) } catch { /* modo privado */ } }
+
 export async function signOut() {
+  // Primero se olvida el dispositivo: si no, la app volvería a entrar sola.
+  await fetch('/api/me', { method: 'DELETE' }).catch(() => {})
   const { error } = await authClient.signOut()
+  announce()
   return { error: error ? toError(error) : null }
+}
+
+/** Envía por correo un código de 6 dígitos para entrar sin contraseña. */
+export async function sendLoginCode(email: string) {
+  const { error } = await authClient.emailOtp.sendVerificationOtp({ email, type: 'sign-in' })
+  return { error: error ? toError(error) : null }
+}
+
+/** Entra con el código de 6 dígitos que llegó al correo. */
+export async function signInWithEmailCode(email: string, otp: string): Promise<{ user: AuthUser | null; error: AuthError | null }> {
+  const { data, error } = await authClient.signIn.emailOtp({ email, otp })
+  if (error) return { user: null, error: toError(error) }
+  return { user: data?.user ? { id: data.user.id, email: data.user.email, name: data.user.name } : null, error: null }
+}
+
+/** Entra con el código de acceso que entrega quien administra la banda. */
+export async function signInWithAccessCode(code: string): Promise<{ user: AuthUser | null; error: AuthError | null }> {
+  try {
+    const res = await fetch('/api/access', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code }) })
+    const body = await res.json().catch(() => ({}))
+    if (!res.ok) return { user: null, error: { message: body.error || 'No se pudo validar el código', status: res.status } }
+    announce()
+    return { user: body.user, error: null }
+  } catch {
+    return { user: null, error: { message: 'Sin conexión. Revisa tu señal y vuelve a probar.' } }
+  }
 }
 
 /** Envía el email con enlace de recuperación. El enlace llega a `redirectTo?token=...`. */

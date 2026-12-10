@@ -268,3 +268,41 @@ create table if not exists cancionero_favorites (
   created_at timestamptz not null default now(),
   primary key (user_id, song_id)
 );
+
+-- Dispositivos recordados: quien entra una vez no vuelve a escribir su contraseña en ese teléfono o computador.
+create table if not exists device_sessions (
+  token_hash text primary key,
+  user_id text not null,
+  user_agent text,
+  created_at timestamptz not null default now(),
+  last_seen_at timestamptz not null default now()
+);
+create index if not exists device_sessions_user_idx on device_sessions(user_id);
+
+-- Códigos de acceso que el administrador entrega a un integrante para entrar sin contraseña.
+create table if not exists access_codes (
+  code_hash text primary key,
+  user_id text not null,
+  created_at timestamptz not null default now(),
+  expires_at timestamptz not null,
+  uses int not null default 0
+);
+create index if not exists access_codes_user_idx on access_codes(user_id);
+
+-- Intentos fallidos de código de acceso, para frenar a quien pruebe códigos al azar.
+create table if not exists access_attempts (
+  ip text not null,
+  at timestamptz not null default now()
+);
+create index if not exists access_attempts_idx on access_attempts(ip, at);
+
+-- Avisos push: un registro por navegador o app instalada que aceptó recibirlos.
+create table if not exists push_subscriptions (
+  endpoint text primary key,
+  user_id text not null,
+  p256dh text not null,
+  auth text not null,
+  user_agent text,
+  created_at timestamptz not null default now()
+);
+create index if not exists push_subscriptions_user_idx on push_subscriptions(user_id);

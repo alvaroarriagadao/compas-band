@@ -1,6 +1,7 @@
-import { NextResponse } from 'next/server'
+import { NextResponse, after } from 'next/server'
 import { neon } from '@neondatabase/serverless'
 import { getServerUser } from '@/lib/auth-server'
+import { pushToProject } from '@/lib/push'
 import { splitExpense, monthLabel, type FinanceSnapshot, type TreasurySettings } from '@/lib/finance'
 
 export const runtime = 'nodejs'
@@ -72,8 +73,18 @@ async function requireMember(projectId: string): Promise<Actor> {
   if (!rows[0]) throw new HttpError(403, 'No perteneces a esta banda')
   return { id: user.id, name: user.name || (rows[0].name as string) || user.email.split('@')[0] }
 }
-const log = (projectId: string, module: 'gastos' | 'caja', action: string, detail: string, actor: Actor) =>
-  q('insert into finance_log (project_id, module, action, detail, user_id, user_name) values ($1,$2,$3,$4,$5,$6)', [projectId, module, action, detail, actor.id, actor.name])
+// Cambios que no son movimientos de plata: quedan en el historial pero no generan aviso.
+const QUIET = new Set(['member.add', 'member.update', 'member.claim', 'settings'])
+async function log(projectId: string, module: 'gastos' | 'caja', action: string, detail: string, actor: Actor) {
+  await q('insert into finance_log (project_id, module, action, detail, user_id, user_name) values ($1,$2,$3,$4,$5,$6)', [projectId, module, action, detail, actor.id, actor.name])
+  if (QUIET.has(action)) return
+  // El aviso sale después de responder: registrar un gasto no espera a los servidores de notificaciones.
+  after(() => pushToProject(projectId, actor.id, name => ({
+    title: `${name} · ${module === 'caja' ? 'Caja' : 'Gastos'}`,
+    body: `${actor.name} ${detail.charAt(0).toLowerCase()}${detail.slice(1)}`.slice(0, 240),
+    url: `/projects/${projectId}/finanzas`,
+  })).catch(e => console.error('[api/finance] aviso', e)))
+}
 
 const fmt = (n: number) => '$' + n.toLocaleString('es-CL')
 

@@ -3,22 +3,25 @@
 import { useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
-import { Plus, LogOut, Users, KeyRound, X, Eye, EyeOff, ShieldCheck, ChevronRight } from 'lucide-react'
+import { Plus, LogOut, Users, KeyRound, X, Eye, EyeOff, ShieldCheck } from 'lucide-react'
 import { PWAInstallButton } from '@/components/PWAInstall'
 import { FirstTimeNameModal } from '@/components/FirstTimeNameModal'
 import { BandFolder, type FolderStats } from '@/components/BandFolder'
 import { db } from '@/lib/db'
 import { signOut, changePassword, generateAccessCode, slugify } from '@/lib/auth'
 import { useAuth } from '@/contexts/AuthContext'
-import { useCancionero } from '@/lib/cancionero-store'
+import { CancioneroHomeCard } from '@/components/cancionero/HomeCard'
+import { AvisosButton, AvisosCard } from '@/components/Avisos'
+import { ADMIN_EMAIL } from '@/lib/admin'
+import { useCancioneroInApp, cancioneroRemembered } from '@/lib/admin-client'
 import type { Project } from '@/lib/database.types'
 
-const ADMIN_EMAIL = 'alvaro.arriagada101@gmail.com'
 
 export default function HomePage() {
   const router = useRouter()
   const { user, loading, unreachable } = useAuth()
-  const cancionero = useCancionero()
+  const showCancionero = useCancioneroInApp(user)
+  const [offline, setOffline] = useState(false)
   const [projects, setProjects] = useState<Project[]>([])
   const [folderStats, setFolderStats] = useState<Record<string, FolderStats>>({})
   const [showChangePassword, setShowChangePassword] = useState(false)
@@ -39,9 +42,11 @@ export default function HomePage() {
 
   useEffect(() => {
     if (loading || user) return
-    // Sin señal no se puede iniciar sesión, pero el cancionero guardado en el teléfono sí funciona.
-    if (unreachable || !navigator.onLine) window.location.replace('/cancionero')
-    else router.replace('/login')
+    if (unreachable || !navigator.onLine) {
+      // Sin señal no se puede iniciar sesión. A quien administra le sirve el cancionero guardado en el teléfono.
+      if (cancioneroRemembered()) window.location.replace('/cancionero')
+      else setOffline(true)
+    } else router.replace('/login')
   }, [user, loading, unreachable, router])
 
   useEffect(() => {
@@ -131,6 +136,16 @@ export default function HomePage() {
     setPwSaving(false)
   }
 
+  if (!user && !loading && offline) {
+    return (
+      <div className="min-h-screen flex flex-col items-center justify-center px-6 text-center gap-4" style={{ background: 'var(--bg-base)' }}>
+        <h2 className="text-lg font-bold" style={{ color: 'var(--text-primary)' }}>Sin conexión</h2>
+        <p className="text-sm max-w-xs" style={{ color: 'var(--text-muted)' }}>Compás necesita señal para mostrar tus proyectos. Tu sesión sigue guardada en este dispositivo.</p>
+        <button onClick={() => window.location.reload()} className="px-5 py-3 rounded-xl text-sm font-bold" style={{ background: 'var(--accent)', color: '#000' }}>Reintentar</button>
+      </div>
+    )
+  }
+
   if (loading || (!user && !loading)) {
     return (
       <div className="min-h-screen flex items-center justify-center">
@@ -186,6 +201,7 @@ export default function HomePage() {
         </div>
         <div className="flex items-center gap-1.5">
           <PWAInstallButton />
+          <AvisosButton />
           {user?.email === ADMIN_EMAIL && (
             <Link href="/admin"
               className="p-2.5 rounded-xl transition-colors"
@@ -206,26 +222,10 @@ export default function HomePage() {
         </div>
       </div>
 
-      {/* Cancionero: letras con acordes, disponible sin conexión */}
-      {/* <a> y no <Link>: una carga completa abre aunque no haya señal */}
-      <a href="/cancionero" className="flex items-center gap-3.5 rounded-2xl p-3 mb-4 fade-in transition-colors"
-        style={{ background: 'var(--bg-card)', border: '1px solid var(--border)' }}>
-        <span aria-hidden className="flex-none rounded-xl px-2.5 py-2" style={{ background: '#000', border: '1px solid var(--border)', fontFamily: 'ui-monospace, Menlo, Consolas, monospace', fontSize: 10, lineHeight: 1.35, whiteSpace: 'pre' }}>
-          <b style={{ display: 'block', color: '#ffb224' }}>LAm    FA</b>
-          <span style={{ display: 'block', color: '#fff' }}>que mis ojos</span>
-          <b style={{ display: 'block', color: '#ffb224' }}>    DO   SOL</b>
-          <span style={{ display: 'block', color: '#fff' }}>se despierten</span>
-        </span>
-        <span className="flex-1 min-w-0">
-          <span className="block font-bold" style={{ color: 'var(--text-primary)' }}>Cancionero</span>
-          <span className="block text-xs mt-0.5 leading-snug" style={{ color: 'var(--text-muted)' }}>
-            {cancionero.ready && cancionero.songs.length > 0
-              ? `${cancionero.songs.length} ${cancionero.songs.length === 1 ? 'canción' : 'canciones'} con letra y acordes, también sin señal`
-              : 'Letras con acordes para tocar, también sin señal'}
-          </span>
-        </span>
-        <ChevronRight size={18} style={{ color: 'var(--text-muted)', flex: 'none' }} />
-      </a>
+      <AvisosCard />
+
+      {/* Cancionero: público por enlace, pero dentro de la app solo se le ofrece a quien la administra */}
+      {showCancionero && <CancioneroHomeCard />}
 
       {/* New project */}
       {!showNew ? (

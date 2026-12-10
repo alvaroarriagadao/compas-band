@@ -3,15 +3,20 @@
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import { Music2, CalendarDays, BookOpenText } from 'lucide-react'
+import { useAuth } from '@/contexts/AuthContext'
+import { useCancioneroInApp } from '@/lib/admin-client'
 
 export function BottomNav() {
   const path = usePathname()
-  const isLogin = path === '/login' || path === '/join'
+  const { user } = useAuth()
+  // El cancionero es público por enlace, pero dentro de la app solo se le ofrece a quien la administra.
+  const showCancionero = useCancioneroInApp(user)
+  const isLogin = path === '/login' || path === '/join' || path.startsWith('/entrar')
   if (isLogin) return null
 
-  const tabs = [
+  const tabs: { href: string; icon: typeof Music2; label: string; active: boolean; offline?: boolean }[] = [
     { href: '/', icon: Music2, label: 'Proyectos', active: path === '/' },
-    { href: '/cancionero', icon: BookOpenText, label: 'Cancionero', active: path.startsWith('/cancionero'), offline: true },
+    ...(showCancionero ? [{ href: '/cancionero', icon: BookOpenText, label: 'Cancionero', active: path.startsWith('/cancionero'), offline: true }] : []),
     { href: '/calendar', icon: CalendarDays, label: 'Calendario', active: path.startsWith('/calendar') },
   ]
 

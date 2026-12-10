@@ -1,4 +1,5 @@
 import { createNeonAuth } from '@neondatabase/auth/next/server'
+import { getDeviceUser } from './device-session'
 
 let instance: ReturnType<typeof createNeonAuth> | null = null
 
@@ -17,8 +18,8 @@ export function getAuth() {
 
 export interface ServerUser { id: string; email: string; name?: string | null }
 
-/** Usuario autenticado de la request actual, o null. */
-export async function getServerUser(): Promise<ServerUser | null> {
+/** Usuario con sesión de Neon Auth en la request actual, o null. */
+export async function getNeonUser(): Promise<ServerUser | null> {
   try {
     const { data } = await getAuth().getSession()
     const u = data?.user
@@ -26,4 +27,11 @@ export async function getServerUser(): Promise<ServerUser | null> {
   } catch {
     return null
   }
+}
+
+/** Usuario autenticado de la request actual (sesión de Neon Auth o dispositivo recordado), o null. */
+export async function getServerUser(): Promise<ServerUser | null> {
+  const user = await getNeonUser()
+  if (user) return user
+  try { return await getDeviceUser() } catch { return null }
 }

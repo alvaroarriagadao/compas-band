@@ -2,22 +2,49 @@
 
 import { useState, useEffect, Suspense } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
-import { signIn, signUp, resetPasswordForEmail } from '@/lib/auth'
+import { Mail, KeyRound, Ticket } from 'lucide-react'
+import { signIn, signUp, sendLoginCode, signInWithEmailCode, signInWithAccessCode, lastEmail } from '@/lib/auth'
 import { useAuth } from '@/contexts/AuthContext'
 import { db } from '@/lib/db'
+
+const field = 'w-full px-4 py-3 rounded-xl text-base outline-none transition-all'
+const fieldStyle = { background: 'var(--bg-elevated)', border: '1px solid var(--border)', color: 'var(--text-primary)' }
+const focus = {
+  onFocus: (e: React.FocusEvent<HTMLInputElement>) => { e.currentTarget.style.borderColor = 'var(--accent)' },
+  onBlur: (e: React.FocusEvent<HTMLInputElement>) => { e.currentTarget.style.borderColor = 'var(--border)' },
+}
+const primary = 'w-full py-3 rounded-xl text-sm font-bold transition-all'
+const primaryStyle = (busy: boolean) => ({ background: 'var(--accent)', color: '#000', opacity: busy ? 0.7 : 1, boxShadow: '0 0 20px rgba(245,158,11,0.25)' })
+const quiet = 'flex items-center justify-center gap-2 w-full py-3 rounded-xl text-sm font-semibold transition-all'
+const quietStyle = { background: 'var(--bg-elevated)', border: '1px solid var(--border)', color: 'var(--text-secondary)' }
+
+function ErrorBox({ children }: { children: React.ReactNode }) {
+  return (
+    <div role="alert" className="px-3 py-2.5 rounded-xl text-xs leading-relaxed" style={{ background: 'rgba(239,68,68,0.1)', color: 'var(--red)', border: '1px solid rgba(239,68,68,0.2)' }}>
+      {children}
+    </div>
+  )
+}
+
+type Step = 'main' | 'mailcode' | 'access'
 
 function LoginForm() {
   const router = useRouter()
   const searchParams = useSearchParams()
   const joinCode = searchParams.get('join')
   const { user, loading } = useAuth()
-  const [mode, setMode] = useState<'login' | 'register' | 'forgot'>('login')
-  const [email, setEmail] = useState('')
+  const [mode, setMode] = useState<'login' | 'register'>('login')
+  const [step, setStep] = useState<Step>(searchParams.get('codigo') !== null ? 'access' : 'main')
+  // El correo con el que se entró la última vez en este dispositivo ya viene escrito.
+  const [email, setEmail] = useState(() => (typeof window === 'undefined' ? '' : lastEmail()))
   const [password, setPassword] = useState('')
+  const [otp, setOtp] = useState('')
+  const [access, setAccess] = useState(searchParams.get('codigo') || '')
   const [error, setError] = useState('')
+  const [wrongPassword, setWrongPassword] = useState(false)
+  const [notice, setNotice] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const [emailSent, setEmailSent] = useState(false)
-  const [resetSent, setResetSent] = useState(false)
 
   useEffect(() => {
     if (!loading && user) {
@@ -45,82 +72,85 @@ function LoginForm() {
     }
   }
 
-  async function handleForgot(e: React.FormEvent) {
+  const reset = () => { setError(''); setNotice(''); setWrongPassword(false) }
+  const go = (next: Step) => { reset(); setStep(next) }
+
+  async function entered(userId: string) {
+    if (joinCode) await handleJoinAfterAuth(userId, joinCode)
+    else router.replace('/')
+  }
+
+  async function handleSendCode() {
+    reset()
+    const address = email.trim()
+    if (!/^\S+@\S+\.\S+$/.test(address)) { setError('Escribe tu correo arriba y te enviamos un código para entrar.'); return }
+    setSubmitting(true)
+    const { error } = await sendLoginCode(address)
+    setSubmitting(false)
+    if (error) { setError(error.status === 429 ? 'Ya pediste varios códigos. Espera un minuto y vuelve a probar.' : error.message); return }
+    setOtp(''); setStep('mailcode')
+  }
+
+  async function handleMailCode(code: string) {
+    reset(); setSubmitting(true)
+    const { user: signedIn, error } = await signInWithEmailCode(email.trim(), code)
+    if (error) {
+      const msg = error.message.toLowerCase()
+      setError(msg.includes('expired') ? 'El código venció. Pide uno nuevo.'
+        : msg.includes('too many') ? 'Demasiados intentos. Pide un código nuevo.'
+        : msg.includes('invalid') ? 'Ese código no es correcto. Revisa el correo más reciente.'
+        : error.message)
+      setOtp('')
+    } else if (signedIn) await entered(signedIn.id)
+    setSubmitting(false)
+  }
+
+  async function handleAccess(e: React.FormEvent) {
     e.preventDefault()
-    setError(''); setSubmitting(true)
-    const { error } = await resetPasswordForEmail(email, window.location.origin + '/auth/update-password')
+    reset(); setSubmitting(true)
+    const { user: signedIn, error } = await signInWithAccessCode(access)
     if (error) setError(error.message)
-    else setResetSent(true)
+    else if (signedIn) await entered(signedIn.id)
     setSubmitting(false)
   }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
-    setError(''); setSubmitting(true)
+    reset(); setSubmitting(true)
 
     if (mode === 'login') {
-      const { user: signedIn, error } = await signIn(email, password)
+      const { user: signedIn, error } = await signIn(email.trim(), password)
       if (error) {
         const msg = error.message.toLowerCase()
-        setError(
-          error.code === 'INVALID_EMAIL_OR_PASSWORD' || msg.includes('invalid email or password') || msg.includes('invalid password')
-            ? 'Email o contraseña incorrectos'
-            : error.code === 'EMAIL_NOT_VERIFIED' || msg.includes('not verified')
+        if (error.code === 'INVALID_EMAIL_OR_PASSWORD' || msg.includes('invalid email or password') || msg.includes('invalid password')) {
+          setWrongPassword(true)
+          setError('El correo o la contraseña no coinciden.')
+        } else setError(
+          error.code === 'EMAIL_NOT_VERIFIED' || msg.includes('not verified')
             ? 'Debes confirmar tu email primero. Revisa tu bandeja de entrada.'
             : error.message
         )
-      } else if (signedIn) {
-        if (joinCode) await handleJoinAfterAuth(signedIn.id, joinCode)
-        else router.replace('/')
-      }
+      } else if (signedIn) await entered(signedIn.id)
     } else {
-      const { user: created, pendingVerification, error } = await signUp(email, password)
+      const { user: created, pendingVerification, error } = await signUp(email.trim(), password)
       if (error) {
-        setError(
-          error.code === 'USER_ALREADY_EXISTS' || error.message.toLowerCase().includes('already exists')
-            ? 'Ya existe una cuenta con ese email. Inicia sesión o recupera tu contraseña.'
-            : error.message
-        )
+        if (error.code === 'USER_ALREADY_EXISTS' || error.message.toLowerCase().includes('already exists')) {
+          setWrongPassword(true)
+          setError('Ya existe una cuenta con ese correo.')
+        } else setError(error.message)
       } else if (created && !pendingVerification) {
-        // Sin verificación de email: queda logueado de inmediato
-        if (joinCode) await handleJoinAfterAuth(created.id, joinCode)
-        else router.replace('/')
+        await entered(created.id)
       } else {
-        // Verificación de email activada: mostrar aviso
         setEmailSent(true)
       }
     }
     setSubmitting(false)
   }
 
-  if (loading) {
+  if (loading || user) {
     return (
       <div className="min-h-screen flex items-center justify-center">
         <div className="w-7 h-7 rounded-full border-2 animate-spin" style={{ borderColor: 'var(--border)', borderTopColor: 'var(--accent)' }} />
-      </div>
-    )
-  }
-
-  // Password reset sent screen
-  if (resetSent) {
-    return (
-      <div className="min-h-screen flex flex-col items-center justify-center px-4 py-16" style={{ background: 'var(--bg-base)' }}>
-        <div className="w-full max-w-sm text-center fade-in">
-          <div className="text-6xl mb-4">📩</div>
-          <h2 className="text-xl font-bold mb-2" style={{ color: 'var(--text-primary)' }}>Revisa tu email</h2>
-          <p className="text-sm mb-6" style={{ color: 'var(--text-muted)' }}>
-            Enviamos un enlace para restablecer tu contraseña a{' '}
-            <strong style={{ color: 'var(--text-secondary)' }}>{email}</strong>.
-            Haz clic en el enlace y podrás definir una nueva contraseña.
-          </p>
-          <button
-            onClick={() => { setResetSent(false); setMode('login') }}
-            className="w-full py-3 rounded-xl text-sm font-bold"
-            style={{ background: 'var(--bg-card)', border: '1px solid var(--border)', color: 'var(--text-secondary)' }}
-          >
-            ← Volver al inicio de sesión
-          </button>
-        </div>
       </div>
     )
   }
@@ -141,11 +171,8 @@ function LoginForm() {
             className="w-full py-3 rounded-xl text-sm font-bold"
             style={{ background: 'var(--bg-card)', border: '1px solid var(--border)', color: 'var(--text-secondary)' }}
           >
-            Ya confirmé → Iniciar sesión
+            Ya confirmé, iniciar sesión
           </button>
-          <p className="text-xs mt-6" style={{ color: 'var(--text-muted)' }}>
-            © {new Date().getFullYear()} Álvaro Arriagada Ortega. Todos los derechos reservados.
-          </p>
         </div>
       </div>
     )
@@ -154,7 +181,7 @@ function LoginForm() {
   return (
     <div className="min-h-screen flex flex-col items-center justify-center px-4 py-16" style={{ background: 'var(--bg-base)' }}>
       {/* Logo */}
-      <div className="mb-10 text-center fade-in">
+      <div className="mb-8 text-center fade-in">
         <div className="inline-flex items-center gap-3 mb-3">
           <div className="w-12 h-12 rounded-2xl flex items-center justify-center" style={{ background: 'linear-gradient(135deg, #f59e0b, #d97706)', boxShadow: '0 0 30px rgba(245,158,11,0.35)' }}>
             <svg width="26" height="26" viewBox="0 0 24 24" fill="#000">
@@ -168,35 +195,55 @@ function LoginForm() {
 
       {/* Card */}
       <div className="w-full max-w-sm rounded-3xl p-7 fade-in" style={{ background: 'var(--bg-card)', border: '1px solid var(--border)' }}>
-        {mode === 'forgot' ? (
+        {step === 'mailcode' ? (
           <>
-            <button onClick={() => { setMode('login'); setError('') }} className="text-xs mb-4 flex items-center gap-1" style={{ color: 'var(--text-muted)' }}>← Volver</button>
-            <h2 className="text-base font-bold mb-1" style={{ color: 'var(--text-primary)' }}>Recuperar contraseña</h2>
-            <p className="text-xs mb-5" style={{ color: 'var(--text-muted)' }}>Te enviamos un enlace para definir una nueva contraseña.</p>
-            <form onSubmit={handleForgot} className="space-y-3">
-              <div>
-                <label className="text-xs font-semibold block mb-1.5" style={{ color: 'var(--text-muted)' }}>Email</label>
-                <input
-                  type="email" required autoFocus
-                  value={email} onChange={e => setEmail(e.target.value)}
-                  placeholder="tu@email.com"
-                  className="w-full px-4 py-3 rounded-xl text-sm outline-none transition-all"
-                  style={{ background: 'var(--bg-elevated)', border: '1px solid var(--border)', color: 'var(--text-primary)' }}
-                  onFocus={e => (e.currentTarget as HTMLElement).style.borderColor = 'var(--accent)'}
-                  onBlur={e => (e.currentTarget as HTMLElement).style.borderColor = 'var(--border)'}
-                />
-              </div>
-              {error && (
-                <div className="px-3 py-2.5 rounded-xl text-xs" style={{ background: 'rgba(239,68,68,0.1)', color: 'var(--red)', border: '1px solid rgba(239,68,68,0.2)' }}>
-                  {error}
-                </div>
-              )}
-              <button
-                type="submit" disabled={submitting}
-                className="w-full py-3 rounded-xl text-sm font-bold mt-1 transition-all"
-                style={{ background: 'var(--accent)', color: '#000', opacity: submitting ? 0.7 : 1, boxShadow: '0 0 20px rgba(245,158,11,0.25)' }}
-              >
-                {submitting ? '...' : 'Enviar enlace'}
+            <button onClick={() => go('main')} className="text-xs mb-4 flex items-center gap-1" style={{ color: 'var(--text-muted)' }}>← Volver</button>
+            <h2 className="text-base font-bold mb-1" style={{ color: 'var(--text-primary)' }}>Escribe el código</h2>
+            <p className="text-xs mb-5 leading-relaxed" style={{ color: 'var(--text-muted)' }}>
+              Enviamos 6 números a <strong style={{ color: 'var(--text-secondary)' }}>{email.trim()}</strong>. Si no lo ves, mira en spam o promociones.
+            </p>
+            <form onSubmit={e => { e.preventDefault(); if (otp.length === 6) handleMailCode(otp) }} className="space-y-3">
+              <input
+                aria-label="Código de 6 números" autoFocus required
+                inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6}
+                value={otp}
+                onChange={e => { const v = e.target.value.replace(/\D/g, '').slice(0, 6); setOtp(v); if (v.length === 6 && !submitting) handleMailCode(v) }}
+                placeholder="000000"
+                className={field + ' text-center font-black'}
+                style={{ ...fieldStyle, fontSize: 28, letterSpacing: '0.35em', fontVariantNumeric: 'tabular-nums' }}
+                {...focus}
+              />
+              {error && <ErrorBox>{error}</ErrorBox>}
+              {notice && <p className="text-xs" style={{ color: 'var(--green)' }}>{notice}</p>}
+              <button type="submit" disabled={submitting || otp.length !== 6} className={primary} style={primaryStyle(submitting || otp.length !== 6)}>
+                {submitting ? 'Entrando…' : 'Entrar'}
+              </button>
+              <button type="button" disabled={submitting} className="w-full text-xs py-2" style={{ color: 'var(--accent)' }}
+                onClick={async () => { await handleSendCode(); setNotice('Enviamos un código nuevo.') }}>
+                Enviar otro código
+              </button>
+            </form>
+          </>
+        ) : step === 'access' ? (
+          <>
+            <button onClick={() => go('main')} className="text-xs mb-4 flex items-center gap-1" style={{ color: 'var(--text-muted)' }}>← Volver</button>
+            <h2 className="text-base font-bold mb-1" style={{ color: 'var(--text-primary)' }}>Código de acceso</h2>
+            <p className="text-xs mb-5 leading-relaxed" style={{ color: 'var(--text-muted)' }}>
+              Es el código de 10 letras y números que te enviaron junto con tu enlace. Con él entras sin contraseña y este dispositivo queda recordado.
+            </p>
+            <form onSubmit={handleAccess} className="space-y-3">
+              <input
+                aria-label="Código de acceso" autoFocus required
+                autoCapitalize="characters" autoCorrect="off" spellCheck={false} autoComplete="off" maxLength={14}
+                value={access} onChange={e => setAccess(e.target.value.toUpperCase())}
+                placeholder="ABCDE-FGH23"
+                className={field + ' text-center font-black'}
+                style={{ ...fieldStyle, fontSize: 22, letterSpacing: '0.12em' }}
+                {...focus}
+              />
+              {error && <ErrorBox>{error}</ErrorBox>}
+              <button type="submit" disabled={submitting} className={primary} style={primaryStyle(submitting)}>
+                {submitting ? 'Entrando…' : 'Entrar'}
               </button>
             </form>
           </>
@@ -205,7 +252,7 @@ function LoginForm() {
             {/* Mode tabs */}
             <div className="flex gap-1 p-1 rounded-2xl mb-6" style={{ background: 'var(--bg-elevated)' }}>
               {(['login', 'register'] as const).map(m => (
-                <button key={m} onClick={() => { setMode(m); setError('') }}
+                <button key={m} onClick={() => { setMode(m); reset() }}
                   className="flex-1 py-2 rounded-xl text-sm font-bold transition-all"
                   style={{
                     background: mode === m ? 'var(--bg-card)' : 'transparent',
@@ -218,73 +265,68 @@ function LoginForm() {
 
             <form onSubmit={handleSubmit} className="space-y-3">
               <div>
-                <label className="text-xs font-semibold block mb-1.5" style={{ color: 'var(--text-muted)' }}>Email</label>
+                <label htmlFor="login-email" className="text-xs font-semibold block mb-1.5" style={{ color: 'var(--text-muted)' }}>Correo</label>
                 <input
-                  type="email" required autoFocus
+                  id="login-email" type="email" name="email" required autoComplete="username"
                   value={email} onChange={e => setEmail(e.target.value)}
                   placeholder="tu@email.com"
-                  className="w-full px-4 py-3 rounded-xl text-sm outline-none transition-all"
-                  style={{ background: 'var(--bg-elevated)', border: '1px solid var(--border)', color: 'var(--text-primary)' }}
-                  onFocus={e => (e.currentTarget as HTMLElement).style.borderColor = 'var(--accent)'}
-                  onBlur={e => (e.currentTarget as HTMLElement).style.borderColor = 'var(--border)'}
+                  className={field} style={fieldStyle} {...focus}
                 />
               </div>
               <div>
-                <div className="flex items-center justify-between mb-1.5">
-                  <label className="text-xs font-semibold" style={{ color: 'var(--text-muted)' }}>Contraseña</label>
-                  {mode === 'login' && (
-                    <button type="button" onClick={() => { setMode('forgot'); setError('') }} className="text-xs" style={{ color: 'var(--accent)' }}>
-                      ¿Olvidaste tu contraseña?
-                    </button>
-                  )}
-                </div>
+                <label htmlFor="login-password" className="text-xs font-semibold block mb-1.5" style={{ color: 'var(--text-muted)' }}>Contraseña</label>
                 <input
-                  type="password" required minLength={8}
+                  id="login-password" type="password" name="password" required minLength={mode === 'register' ? 8 : undefined}
+                  autoComplete={mode === 'register' ? 'new-password' : 'current-password'}
                   value={password} onChange={e => setPassword(e.target.value)}
                   placeholder={mode === 'register' ? 'Mínimo 8 caracteres' : '••••••••'}
-                  className="w-full px-4 py-3 rounded-xl text-sm outline-none transition-all"
-                  style={{ background: 'var(--bg-elevated)', border: '1px solid var(--border)', color: 'var(--text-primary)' }}
-                  onFocus={e => (e.currentTarget as HTMLElement).style.borderColor = 'var(--accent)'}
-                  onBlur={e => (e.currentTarget as HTMLElement).style.borderColor = 'var(--border)'}
+                  className={field} style={fieldStyle} {...focus}
                 />
               </div>
 
               {error && (
-                <div className="px-3 py-2.5 rounded-xl text-xs" style={{ background: 'rgba(239,68,68,0.1)', color: 'var(--red)', border: '1px solid rgba(239,68,68,0.2)' }}>
+                <ErrorBox>
                   {error}
-                </div>
+                  {wrongPassword && <> No hace falta recordarla: pide un código a tu correo y entra igual.</>}
+                </ErrorBox>
               )}
 
-              <button
-                type="submit" disabled={submitting}
-                className="w-full py-3 rounded-xl text-sm font-bold mt-1 transition-all"
-                style={{ background: 'var(--accent)', color: '#000', opacity: submitting ? 0.7 : 1, boxShadow: '0 0 20px rgba(245,158,11,0.25)' }}
-              >
-                {submitting ? '...' : mode === 'login' ? 'Entrar' : 'Crear cuenta'}
+              <button type="submit" disabled={submitting} className={primary} style={primaryStyle(submitting)}>
+                {submitting ? '…' : mode === 'login' ? 'Entrar' : 'Crear cuenta'}
               </button>
             </form>
+
+            {mode === 'login' && (
+              <>
+                <div className="flex items-center gap-3 my-4" aria-hidden>
+                  <span className="flex-1 h-px" style={{ background: 'var(--border)' }} />
+                  <span className="text-xs" style={{ color: 'var(--text-muted)' }}>o sin contraseña</span>
+                  <span className="flex-1 h-px" style={{ background: 'var(--border)' }} />
+                </div>
+                <div className="space-y-2">
+                  <button type="button" disabled={submitting} onClick={handleSendCode} className={quiet}
+                    style={wrongPassword ? { ...quietStyle, borderColor: 'var(--accent)', color: 'var(--text-primary)' } : quietStyle}>
+                    <Mail size={15} /> Enviarme un código al correo
+                  </button>
+                  <button type="button" onClick={() => go('access')} className={quiet} style={quietStyle}>
+                    <KeyRound size={15} /> Tengo un código de acceso
+                  </button>
+                </div>
+              </>
+            )}
           </>
         )}
 
         {/* Join with code */}
-        {mode !== 'forgot' && <div className="mt-5 pt-4 space-y-3" style={{ borderTop: '1px solid var(--border)' }}>
-          <p className="text-xs text-center" style={{ color: 'var(--text-muted)' }}>
-            ¿Tu banda te compartió un código?
-          </p>
-          <a href="/join"
-            className="flex items-center justify-center gap-2 w-full py-2.5 rounded-xl text-sm font-semibold transition-all"
-            style={{ background: 'var(--bg-elevated)', border: '1px solid var(--border)', color: 'var(--text-secondary)' }}
-            onMouseEnter={e => (e.currentTarget as HTMLElement).style.borderColor = 'var(--border-bright)'}
-            onMouseLeave={e => (e.currentTarget as HTMLElement).style.borderColor = 'var(--border)'}
-          >
-            🎵 Unirse con código de proyecto
+        {step === 'main' && <div className="mt-5 pt-4" style={{ borderTop: '1px solid var(--border)' }}>
+          <a href="/join" className="flex items-center justify-center gap-2 w-full py-2 text-xs font-semibold" style={{ color: 'var(--text-muted)' }}>
+            <Ticket size={14} /> ¿Primera vez? Únete con un código
           </a>
         </div>}
       </div>
 
-      {/* PWA hint */}
-      <p className="mt-5 text-xs text-center max-w-xs" style={{ color: 'var(--text-muted)' }}>
-        💡 Instala Compás como app en tu teléfono — no tendrás que volver a iniciar sesión.
+      <p className="mt-5 text-xs text-center max-w-xs leading-relaxed" style={{ color: 'var(--text-muted)' }}>
+        Entras una vez y este dispositivo queda recordado: no te volverá a pedir la contraseña.
       </p>
 
       <p className="mt-4 text-xs text-center" style={{ color: 'var(--text-muted)', opacity: 0.6 }}>
